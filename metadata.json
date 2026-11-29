@@ -1,0 +1,6 @@
+{
+  "name": "BuildCore Material Quotation Generator",
+  "description": "Minimalist admin-only material quotation generator with catalog management, quotation history, and A4 PDF export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
