@@ -133,7 +133,7 @@ export const MaterialCombobox: React.FC<MaterialComboboxProps> = ({
                 </div>
                 <div className="text-right shrink-0">
                   <div className="text-xs font-medium text-[#0F172A] tabular-nums">
-                    {formatCurrency(item.unitPrice)}
+                    {item.unitPrice > 0 ? formatCurrency(item.unitPrice) : '—'}
                   </div>
                   <div className="text-[11px] text-slate-400">per {item.unit}</div>
                 </div>

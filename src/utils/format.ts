@@ -72,17 +72,35 @@ export function getEffectiveLineAmount(item: {
   amount?: number | null;
   lineTotal?: number;
 }): number | null {
-  if (item.unitPrice !== null && item.unitPrice !== undefined && Number.isFinite(item.unitPrice)) {
-    const qty = item.quantity !== null && item.quantity !== undefined && Number.isFinite(item.quantity)
-      ? Math.max(0, item.quantity)
-      : 0;
-    return roundTwo(qty * Math.max(0, item.unitPrice));
+  if (
+    item.unitPrice !== null &&
+    item.unitPrice !== undefined &&
+    Number.isFinite(item.unitPrice) &&
+    item.unitPrice > 0
+  ) {
+    const qty =
+      item.quantity !== null &&
+      item.quantity !== undefined &&
+      Number.isFinite(item.quantity)
+        ? Math.max(0, item.quantity)
+        : 0;
+    const computed = roundTwo(qty * item.unitPrice);
+    return computed > 0 ? computed : null;
   }
-  if (item.amount !== null && item.amount !== undefined && Number.isFinite(item.amount)) {
-    return roundTwo(Math.max(0, item.amount));
+  if (
+    item.amount !== null &&
+    item.amount !== undefined &&
+    Number.isFinite(item.amount) &&
+    item.amount > 0
+  ) {
+    return roundTwo(item.amount);
   }
-  if (typeof item.lineTotal === 'number' && Number.isFinite(item.lineTotal)) {
-    return roundTwo(Math.max(0, item.lineTotal));
+  if (
+    typeof item.lineTotal === 'number' &&
+    Number.isFinite(item.lineTotal) &&
+    item.lineTotal > 0
+  ) {
+    return roundTwo(item.lineTotal);
   }
   return null;
 }
@@ -96,17 +114,32 @@ export function getQuotationGroups(quote: Quotation): QuotationCategoryGroup[] {
       {
         id: 'legacy-group-1',
         categoryName: 'Materials',
-        items: quote.items.map((item) => ({
-          ...item,
-          quantity: item.quantity ?? 1,
-          unitPrice: item.unitPrice ?? null,
-          amount:
-            item.amount !== undefined
+        items: quote.items.map((item) => {
+          const validUnitPrice =
+            item.unitPrice !== null &&
+            item.unitPrice !== undefined &&
+            Number.isFinite(item.unitPrice) &&
+            item.unitPrice > 0
+              ? item.unitPrice
+              : null;
+          const validAmount =
+            item.amount !== null &&
+            item.amount !== undefined &&
+            Number.isFinite(item.amount) &&
+            item.amount > 0
               ? item.amount
-              : typeof item.lineTotal === 'number'
+              : typeof item.lineTotal === 'number' &&
+                  Number.isFinite(item.lineTotal) &&
+                  item.lineTotal > 0
                 ? item.lineTotal
-                : null,
-        })),
+                : null;
+          return {
+            ...item,
+            quantity: item.quantity ?? 1,
+            unitPrice: validUnitPrice,
+            amount: validAmount,
+          };
+        }),
       },
     ];
   }

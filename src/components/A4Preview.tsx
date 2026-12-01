@@ -88,7 +88,7 @@ export const A4Preview: React.FC<A4PreviewProps> = ({
             <tr className="bg-white font-bold text-[#0F172A]">
               <th
                 rowSpan={2}
-                className="border border-slate-900 border-t-0 px-1.5 py-1 text-center w-7"
+                className="border border-slate-900 border-t-0 px-2 py-1 text-center w-10 whitespace-nowrap"
               >
                 NO.
               </th>
@@ -190,12 +190,16 @@ export const A4Preview: React.FC<A4PreviewProps> = ({
                       {item.unit}
                     </td>
                     <td className="border border-slate-900 px-2 py-1.5 text-right tabular-nums whitespace-nowrap">
-                      {item.unitPrice !== null && item.unitPrice !== undefined
+                      {item.unitPrice !== null &&
+                      item.unitPrice !== undefined &&
+                      item.unitPrice > 0
                         ? formatNumber(item.unitPrice)
                         : ''}
                     </td>
                     <td className="border border-slate-900 px-2 py-1.5 text-right tabular-nums whitespace-nowrap">
-                      {effectiveAmt !== null ? formatNumber(effectiveAmt) : ''}
+                      {effectiveAmt !== null && effectiveAmt > 0
+                        ? formatNumber(effectiveAmt)
+                        : ''}
                     </td>
                   </tr>
                 );
@@ -221,14 +225,15 @@ export const A4Preview: React.FC<A4PreviewProps> = ({
                 </td>
                 <td className="border border-slate-900 px-2 py-1.5 text-right tabular-nums whitespace-nowrap">
                   {quotation.labor.unitPrice !== null &&
-                  quotation.labor.unitPrice !== undefined
+                  quotation.labor.unitPrice !== undefined &&
+                  quotation.labor.unitPrice > 0
                     ? formatNumber(quotation.labor.unitPrice)
                     : ''}
                 </td>
                 <td className="border border-slate-900 px-2 py-1.5 text-right tabular-nums whitespace-nowrap">
                   {(() => {
                     const amt = getEffectiveLineAmount(quotation.labor);
-                    return amt !== null ? formatNumber(amt) : '';
+                    return amt !== null && amt > 0 ? formatNumber(amt) : '';
                   })()}
                 </td>
               </tr>
@@ -237,8 +242,11 @@ export const A4Preview: React.FC<A4PreviewProps> = ({
             {hasAdjustments && (
               <>
                 <tr>
-                  <td colSpan={4} className="border border-slate-900 px-2 py-1" />
-                  <td className="border border-slate-900 px-1.5 py-1 text-right font-semibold">
+                  <td colSpan={3} className="border border-slate-900 px-2 py-1" />
+                  <td
+                    colSpan={2}
+                    className="border border-slate-900 px-2 py-1 text-right font-semibold whitespace-nowrap"
+                  >
                     Subtotal:
                   </td>
                   <td className="border border-slate-900 px-2 py-1" />
@@ -248,8 +256,11 @@ export const A4Preview: React.FC<A4PreviewProps> = ({
                 </tr>
                 {quotation.deliveryFee > 0 && (
                   <tr>
-                    <td colSpan={4} className="border border-slate-900 px-2 py-1" />
-                    <td className="border border-slate-900 px-1.5 py-1 text-right">
+                    <td colSpan={3} className="border border-slate-900 px-2 py-1" />
+                    <td
+                      colSpan={2}
+                      className="border border-slate-900 px-2 py-1 text-right whitespace-nowrap"
+                    >
                       Delivery:
                     </td>
                     <td className="border border-slate-900 px-2 py-1" />
@@ -260,8 +271,11 @@ export const A4Preview: React.FC<A4PreviewProps> = ({
                 )}
                 {quotation.discount > 0 && (
                   <tr>
-                    <td colSpan={4} className="border border-slate-900 px-2 py-1" />
-                    <td className="border border-slate-900 px-1.5 py-1 text-right">
+                    <td colSpan={3} className="border border-slate-900 px-2 py-1" />
+                    <td
+                      colSpan={2}
+                      className="border border-slate-900 px-2 py-1 text-right whitespace-nowrap"
+                    >
                       Discount:
                     </td>
                     <td className="border border-slate-900 px-2 py-1" />
@@ -272,8 +286,11 @@ export const A4Preview: React.FC<A4PreviewProps> = ({
                 )}
                 {quotation.taxRate > 0 && (
                   <tr>
-                    <td colSpan={4} className="border border-slate-900 px-2 py-1" />
-                    <td className="border border-slate-900 px-1.5 py-1 text-right">
+                    <td colSpan={3} className="border border-slate-900 px-2 py-1" />
+                    <td
+                      colSpan={2}
+                      className="border border-slate-900 px-2 py-1 text-right whitespace-nowrap"
+                    >
                       VAT ({quotation.taxRate}%):
                     </td>
                     <td className="border border-slate-900 px-2 py-1" />
@@ -287,8 +304,11 @@ export const A4Preview: React.FC<A4PreviewProps> = ({
 
             {/* Total Row */}
             <tr className="bg-[#F8FAFC] font-bold">
-              <td colSpan={4} className="border border-slate-900 px-2 py-1.5" />
-              <td className="border border-slate-900 px-1.5 py-1.5 text-right">
+              <td colSpan={3} className="border border-slate-900 px-2 py-1.5" />
+              <td
+                colSpan={2}
+                className="border border-slate-900 px-2 py-1.5 text-right whitespace-nowrap"
+              >
                 Total:
               </td>
               <td className="border border-slate-900 px-2 py-1.5" />

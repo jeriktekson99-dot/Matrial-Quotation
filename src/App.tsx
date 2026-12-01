@@ -378,10 +378,26 @@ export default function App() {
         groups.length > 0
           ? groups.map((g) => ({
               ...g,
-              items: g.items.map((i) => ({ ...i })),
+              items: g.items.map((i) => ({
+                ...i,
+                unitPrice: i.unitPrice && i.unitPrice > 0 ? i.unitPrice : null,
+                amount: i.amount && i.amount > 0 ? i.amount : null,
+              })),
             }))
           : [createEmptyCategoryGroup()],
-      labor: quote.labor ? { ...quote.labor } : createDefaultLaborRow(),
+      labor: quote.labor
+        ? {
+            ...quote.labor,
+            unitPrice:
+              quote.labor.unitPrice && quote.labor.unitPrice > 0
+                ? quote.labor.unitPrice
+                : null,
+            amount:
+              quote.labor.amount && quote.labor.amount > 0
+                ? quote.labor.amount
+                : null,
+          }
+        : createDefaultLaborRow(),
       deliveryFee: quote.deliveryFee,
       discount: quote.discount,
       taxRate: quote.taxRate,
@@ -427,11 +443,26 @@ export default function App() {
               items: g.items.map((item) => ({
                 ...item,
                 id: createUid('line'),
+                unitPrice:
+                  item.unitPrice && item.unitPrice > 0 ? item.unitPrice : null,
+                amount: item.amount && item.amount > 0 ? item.amount : null,
                 saveToCatalog: false,
               })),
             }))
           : [createEmptyCategoryGroup()],
-      labor: quote.labor ? { ...quote.labor } : createDefaultLaborRow(),
+      labor: quote.labor
+        ? {
+            ...quote.labor,
+            unitPrice:
+              quote.labor.unitPrice && quote.labor.unitPrice > 0
+                ? quote.labor.unitPrice
+                : null,
+            amount:
+              quote.labor.amount && quote.labor.amount > 0
+                ? quote.labor.amount
+                : null,
+          }
+        : createDefaultLaborRow(),
       deliveryFee: quote.deliveryFee,
       discount: quote.discount,
       taxRate: quote.taxRate,

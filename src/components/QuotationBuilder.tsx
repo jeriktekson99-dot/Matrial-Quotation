@@ -97,7 +97,7 @@ export function createDefaultLaborRow(): QuotationLaborRow {
     quantity: 1,
     unit: 'lot',
     unitPrice: null,
-    amount: 0,
+    amount: null,
   };
 }
 
@@ -351,14 +351,18 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
                 ? Math.max(0, item.quantity)
                 : null;
             const unitPrice =
-              item.unitPrice !== null && Number.isFinite(item.unitPrice)
-                ? Math.max(0, item.unitPrice)
+              item.unitPrice !== null &&
+              Number.isFinite(item.unitPrice) &&
+              item.unitPrice > 0
+                ? item.unitPrice
                 : null;
             const effective = getEffectiveLineAmount({
               quantity: qty,
               unitPrice,
               amount: item.amount,
             });
+            const normalizedEffective =
+              effective !== null && effective > 0 ? effective : null;
             return {
               ...item,
               name: item.name.trim(),
@@ -366,8 +370,8 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
               unit: item.unit.trim() || 'pcs',
               quantity: qty,
               unitPrice,
-              amount: effective,
-              lineTotal: effective ?? undefined,
+              amount: normalizedEffective,
+              lineTotal: normalizedEffective ?? undefined,
             };
           });
         return {
@@ -399,12 +403,26 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
       deliveryAddress: formState.deliveryAddress.trim(),
       groups: cleanedGroups,
       items: cleanedGroups.flatMap((g) => g.items),
-      labor: {
-        ...formState.labor,
-        detail: formState.labor.detail.trim() || 'Installation & Labor',
-        unit: formState.labor.unit.trim() || 'lot',
-        amount: getEffectiveLineAmount(formState.labor),
-      },
+      labor: (() => {
+        const laborUnitPrice =
+          formState.labor.unitPrice !== null &&
+          Number.isFinite(formState.labor.unitPrice) &&
+          formState.labor.unitPrice > 0
+            ? formState.labor.unitPrice
+            : null;
+        const laborEffective = getEffectiveLineAmount({
+          ...formState.labor,
+          unitPrice: laborUnitPrice,
+        });
+        return {
+          ...formState.labor,
+          detail: formState.labor.detail.trim() || 'Installation & Labor',
+          unit: formState.labor.unit.trim() || 'lot',
+          unitPrice: laborUnitPrice,
+          amount:
+            laborEffective !== null && laborEffective > 0 ? laborEffective : null,
+        };
+      })(),
       deliveryFee: Number.isFinite(formState.deliveryFee)
         ? Math.max(0, formState.deliveryFee)
         : 0,
@@ -802,7 +820,8 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
                           const hasUnitPrice =
                             row.unitPrice !== null &&
                             row.unitPrice !== undefined &&
-                            Number.isFinite(row.unitPrice);
+                            Number.isFinite(row.unitPrice) &&
+                            row.unitPrice > 0;
                           const effectiveAmount = getEffectiveLineAmount(row);
 
                           return (
@@ -827,9 +846,14 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
                                   onSelectCatalogItem={(selected) => {
                                     updateSubItem(group.id, row.id, (prev) => {
                                       const qty = prev.quantity ?? 1;
-                                      const computed = roundTwo(
-                                        qty * selected.unitPrice
-                                      );
+                                      const hasPrice = selected.unitPrice > 0;
+                                      const computed = hasPrice
+                                        ? roundTwo(qty * selected.unitPrice)
+                                        : null;
+                                      const validComputed =
+                                        computed !== null && computed > 0
+                                          ? computed
+                                          : null;
                                       return {
                                         ...prev,
                                         catalogId: selected.id,
@@ -837,9 +861,9 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
                                         specs: selected.specs,
                                         unit: selected.unit,
                                         quantity: qty,
-                                        unitPrice: selected.unitPrice,
-                                        amount: computed,
-                                        lineTotal: computed,
+                                        unitPrice: hasPrice ? selected.unitPrice : null,
+                                        amount: validComputed,
+                                        lineTotal: validComputed ?? undefined,
                                         saveToCatalog: false,
                                       };
                                     });
@@ -893,11 +917,17 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
                                           : Math.max(0, parsed);
                                       const nextAmt =
                                         prev.unitPrice !== null &&
-                                        prev.unitPrice !== undefined
-                                          ? roundTwo(
-                                              (nextQty ?? 0) * prev.unitPrice
-                                            )
-                                          : prev.amount;
+                                        prev.unitPrice !== undefined &&
+                                        prev.unitPrice > 0
+                                          ? (() => {
+                                              const calc = roundTwo(
+                                                (nextQty ?? 0) * prev.unitPrice
+                                              );
+                                              return calc > 0 ? calc : null;
+                                            })()
+                                          : prev.amount && prev.amount > 0
+                                            ? prev.amount
+                                            : null;
                                       return {
                                         ...prev,
                                         quantity: nextQty,
@@ -940,12 +970,24 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
                                         parsed === null || Number.isNaN(parsed)
                                           ? null
                                           : Math.max(0, parsed);
-                                      const nextAmt =
-                                        nextPrice !== null
-                                          ? roundTwo(
-                                              (prev.quantity ?? 0) * nextPrice
-                                            )
-                                          : prev.amount;
+                                      const hadPositivePrice =
+                                        prev.unitPrice !== null &&
+                                        prev.unitPrice !== undefined &&
+                                        prev.unitPrice > 0;
+                                      let nextAmt: number | null = null;
+                                      if (nextPrice !== null && nextPrice > 0) {
+                                        const calc = roundTwo(
+                                          (prev.quantity ?? 0) * nextPrice
+                                        );
+                                        nextAmt = calc > 0 ? calc : null;
+                                      } else if (
+                                        !hadPositivePrice &&
+                                        prev.amount !== null &&
+                                        prev.amount !== undefined &&
+                                        prev.amount > 0
+                                      ) {
+                                        nextAmt = prev.amount;
+                                      }
                                       return {
                                         ...prev,
                                         unitPrice: nextPrice,
@@ -954,6 +996,14 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
                                       };
                                     });
                                   }}
+                                  onBlur={() => {
+                                    if (row.unitPrice !== null && row.unitPrice <= 0) {
+                                      updateSubItem(group.id, row.id, (prev) => ({
+                                        ...prev,
+                                        unitPrice: null,
+                                      }));
+                                    }
+                                  }}
                                   placeholder="Bundled"
                                   className="w-full h-9 px-2.5 text-sm text-right bg-white border border-slate-200 rounded text-[#0F172A] placeholder:text-slate-400 tabular-nums focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20"
                                 />
@@ -961,9 +1011,9 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
                               <td className="py-2.5 px-2">
                                 {hasUnitPrice ? (
                                   <div className="h-9 px-2.5 flex items-center justify-end text-sm font-medium text-[#0F172A] bg-[#F8FAFC] border border-slate-200 rounded tabular-nums whitespace-nowrap">
-                                    {effectiveAmount !== null
+                                    {effectiveAmount !== null && effectiveAmount > 0
                                       ? formatCurrency(effectiveAmount)
-                                      : '—'}
+                                      : ''}
                                   </div>
                                 ) : (
                                   <input
@@ -982,8 +1032,20 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
                                       updateSubItem(group.id, row.id, (prev) => ({
                                         ...prev,
                                         amount: nextAmt,
-                                        lineTotal: nextAmt ?? undefined,
+                                        lineTotal:
+                                          nextAmt !== null && nextAmt > 0
+                                            ? nextAmt
+                                            : undefined,
                                       }));
+                                    }}
+                                    onBlur={() => {
+                                      if (row.amount !== null && row.amount <= 0) {
+                                        updateSubItem(group.id, row.id, (prev) => ({
+                                          ...prev,
+                                          amount: null,
+                                          lineTotal: undefined,
+                                        }));
+                                      }
                                     }}
                                     placeholder="Blank / Manual"
                                     className="w-full h-9 px-2.5 text-sm text-right bg-white border border-slate-200 rounded text-[#0F172A] placeholder:text-slate-400 tabular-nums focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20"
@@ -1145,8 +1207,16 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
                               : roundTwo(Math.max(0, parsed)),
                         }));
                       }}
-                      placeholder="0.00"
-                      className="w-full h-9 px-2.5 text-sm text-right bg-white border border-slate-200 rounded text-[#0F172A] tabular-nums focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20"
+                      onBlur={() => {
+                        if (
+                          formState.labor.amount !== null &&
+                          formState.labor.amount <= 0
+                        ) {
+                          updateLabor((prev) => ({ ...prev, amount: null }));
+                        }
+                      }}
+                      placeholder="Blank / Optional"
+                      className="w-full h-9 px-2.5 text-sm text-right bg-white border border-slate-200 rounded text-[#0F172A] placeholder:text-slate-400 tabular-nums focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20"
                     />
                   </div>
                 </div>

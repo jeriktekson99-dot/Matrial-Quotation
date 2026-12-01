@@ -17,6 +17,7 @@ interface JsPdfWithAutoTable extends jsPDF {
 
 interface LayoutPreset {
   margin: number;
+  sectionGap: number;
   headerTitleSize: number;
   headerMetaSize: number;
   infoFontSize: number;
@@ -31,17 +32,20 @@ interface LayoutPreset {
   inlineSpecs: boolean;
 }
 
+const PT_TO_MM = 0.352778;
+
 const LAYOUT_PRESETS: LayoutPreset[] = [
   {
     margin: 12,
+    sectionGap: 3.5,
     headerTitleSize: 13,
-    headerMetaSize: 8.2,
+    headerMetaSize: 8.4,
     infoFontSize: 8.2,
-    infoPadY: 2.4,
+    infoPadY: 2.5,
     bannerFontSize: 10.5,
-    bannerPadY: 2.6,
+    bannerPadY: 2.8,
     tableFontSize: 8.2,
-    cellPadY: 2.2,
+    cellPadY: 2.3,
     cellPadX: 2.4,
     notesFontSize: 8.0,
     sigGap: 11,
@@ -49,87 +53,99 @@ const LAYOUT_PRESETS: LayoutPreset[] = [
   },
   {
     margin: 10,
+    sectionGap: 3.0,
     headerTitleSize: 12,
-    headerMetaSize: 7.8,
-    infoFontSize: 7.6,
-    infoPadY: 1.8,
+    headerMetaSize: 8.0,
+    infoFontSize: 7.8,
+    infoPadY: 2.0,
     bannerFontSize: 9.8,
-    bannerPadY: 2.0,
-    tableFontSize: 7.4,
-    cellPadY: 1.5,
-    cellPadX: 2.0,
-    notesFontSize: 7.4,
-    sigGap: 9,
+    bannerPadY: 2.2,
+    tableFontSize: 7.6,
+    cellPadY: 1.7,
+    cellPadX: 2.1,
+    notesFontSize: 7.5,
+    sigGap: 9.5,
     inlineSpecs: false,
   },
   {
-    margin: 8.5,
-    headerTitleSize: 11,
-    headerMetaSize: 7.4,
-    infoFontSize: 7.1,
-    infoPadY: 1.4,
-    bannerFontSize: 9.0,
-    bannerPadY: 1.6,
-    tableFontSize: 6.7,
-    cellPadY: 1.1,
+    margin: 9,
+    sectionGap: 2.5,
+    headerTitleSize: 11.5,
+    headerMetaSize: 7.5,
+    infoFontSize: 7.3,
+    infoPadY: 1.6,
+    bannerFontSize: 9.2,
+    bannerPadY: 1.8,
+    tableFontSize: 7.0,
+    cellPadY: 1.3,
     cellPadX: 1.8,
-    notesFontSize: 6.8,
+    notesFontSize: 7.0,
+    sigGap: 8.5,
+    inlineSpecs: true,
+  },
+  {
+    margin: 8,
+    sectionGap: 2.0,
+    headerTitleSize: 10.5,
+    headerMetaSize: 7.0,
+    infoFontSize: 6.8,
+    infoPadY: 1.3,
+    bannerFontSize: 8.5,
+    bannerPadY: 1.4,
+    tableFontSize: 6.4,
+    cellPadY: 1.0,
+    cellPadX: 1.6,
+    notesFontSize: 6.6,
     sigGap: 7.5,
     inlineSpecs: true,
   },
   {
     margin: 7,
-    headerTitleSize: 10.5,
-    headerMetaSize: 7.0,
-    infoFontSize: 6.6,
-    infoPadY: 1.1,
-    bannerFontSize: 8.4,
-    bannerPadY: 1.2,
-    tableFontSize: 6.0,
-    cellPadY: 0.8,
-    cellPadX: 1.5,
-    notesFontSize: 6.3,
+    sectionGap: 1.8,
+    headerTitleSize: 10.0,
+    headerMetaSize: 6.6,
+    infoFontSize: 6.4,
+    infoPadY: 1.0,
+    bannerFontSize: 8.0,
+    bannerPadY: 1.1,
+    tableFontSize: 5.8,
+    cellPadY: 0.75,
+    cellPadX: 1.4,
+    notesFontSize: 6.2,
     sigGap: 6.5,
     inlineSpecs: true,
   },
   {
     margin: 6,
+    sectionGap: 1.5,
     headerTitleSize: 9.5,
-    headerMetaSize: 6.5,
+    headerMetaSize: 6.2,
     infoFontSize: 6.0,
-    infoPadY: 0.9,
-    bannerFontSize: 7.8,
-    bannerPadY: 1.0,
-    tableFontSize: 5.2,
+    infoPadY: 0.85,
+    bannerFontSize: 7.6,
+    bannerPadY: 0.9,
+    tableFontSize: 5.3,
     cellPadY: 0.55,
     cellPadX: 1.2,
     notesFontSize: 5.8,
     sigGap: 5.5,
     inlineSpecs: true,
   },
-  {
-    margin: 5,
-    headerTitleSize: 9.0,
-    headerMetaSize: 6.0,
-    infoFontSize: 5.5,
-    infoPadY: 0.7,
-    bannerFontSize: 7.2,
-    bannerPadY: 0.8,
-    tableFontSize: 4.4,
-    cellPadY: 0.35,
-    cellPadX: 1.0,
-    notesFontSize: 5.2,
-    sigGap: 4.5,
-    inlineSpecs: true,
-  },
 ];
+
+function formatPositiveNumberOrBlank(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value) || value <= 0) {
+    return '';
+  }
+  return formatNumber(value);
+}
 
 function renderDocumentWithPreset(
   quote: Quotation,
   companyProfile: CompanyProfile,
   preset: LayoutPreset,
-  allowOverflowClamp = false
-): JsPdfWithAutoTable {
+  allowMultiPage: boolean
+): JsPdfWithAutoTable | null {
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -145,28 +161,42 @@ function renderDocumentWithPreset(
   const resolvedCompanyName =
     companyProfile.name?.trim() || DEFAULT_COMPANY_PROFILE.name;
 
-  // --- TOP BRAND + QUOTE METADATA (Quote # & Issue Date) ---
-  const topHeaderY = margin + 3;
-  doc.setTextColor(15, 23, 42);
+  // --- TOP BRAND + QUOTE METADATA (Dynamic measurement, zero overlap) ---
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(preset.headerTitleSize);
-  doc.text(resolvedCompanyName, margin, topHeaderY);
+  doc.setTextColor(15, 23, 42);
+  const titleLines = doc.splitTextToSize(
+    resolvedCompanyName,
+    contentWidth * 0.62
+  ) as string[];
+  const titleLineHeight = preset.headerTitleSize * PT_TO_MM * 1.22;
+  const titleStartY = margin + preset.headerTitleSize * PT_TO_MM;
+  titleLines.forEach((line, idx) => {
+    doc.text(line, margin, titleStartY + idx * titleLineHeight);
+  });
+  const companyBottomY =
+    titleStartY + Math.max(0, titleLines.length - 1) * titleLineHeight;
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(preset.headerMetaSize);
   doc.setTextColor(71, 85, 105);
+  const metaLineHeight = preset.headerMetaSize * PT_TO_MM * 1.35;
+  const metaStartY = margin + preset.headerMetaSize * PT_TO_MM;
   doc.text(
     `Quote #: ${quote.quoteNumber || '—'}`,
     pageWidth - margin,
-    topHeaderY - 1.5,
+    metaStartY,
     { align: 'right' }
   );
   doc.text(
     `Issue Date: ${formatDisplayDate(quote.issueDate)}`,
     pageWidth - margin,
-    topHeaderY + 2.2,
+    metaStartY + metaLineHeight,
     { align: 'right' }
   );
+  const metaBottomY = metaStartY + metaLineHeight;
+
+  const headerBottomY = Math.max(companyBottomY, metaBottomY) + preset.sectionGap;
 
   // --- TOP CLIENT & COMPANY INFO BOX ---
   const clientLeftLines: string[] = [
@@ -190,7 +220,7 @@ function renderDocumentWithPreset(
   }
 
   autoTable(doc, {
-    startY: topHeaderY + 4.5,
+    startY: headerBottomY,
     margin: { left: margin, right: margin, bottom: margin },
     theme: 'grid',
     styles: {
@@ -201,9 +231,9 @@ function renderDocumentWithPreset(
       lineWidth: 0.25,
       cellPadding: {
         top: preset.infoPadY,
-        right: preset.cellPadX + 0.4,
+        right: preset.cellPadX + 0.5,
         bottom: preset.infoPadY,
-        left: preset.cellPadX + 0.4,
+        left: preset.cellPadX + 0.5,
       },
       valign: 'middle',
     },
@@ -249,13 +279,13 @@ function renderDocumentWithPreset(
     ],
   });
 
-  const infoBoxBottomY = doc.lastAutoTable?.finalY ?? topHeaderY + 20;
+  const infoBoxBottomY = doc.lastAutoTable?.finalY ?? headerBottomY + 20;
 
   // --- DOCUMENT TITLE BANNER ---
   const bannerTitle = quote.documentTitle?.trim() || 'MATERIAL QUOTATION';
 
   autoTable(doc, {
-    startY: infoBoxBottomY + 1.5,
+    startY: infoBoxBottomY + preset.sectionGap * 0.55,
     margin: { left: margin, right: margin, bottom: margin },
     theme: 'grid',
     styles: {
@@ -288,17 +318,43 @@ function renderDocumentWithPreset(
 
   const bannerBottomY = doc.lastAutoTable?.finalY ?? infoBoxBottomY + 10;
 
-  // --- MEASURE FOOTER HEIGHT SO TABLE RESERVES SPACE ON PAGE 1 ---
+  // --- MEASURE NOTES & SIGNATURE BLOCK HEIGHTS ---
   const notesText = quote.notes?.trim() || '';
+  const notesLineHeightFactor = 1.25;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(preset.notesFontSize);
-  const wrappedNotes = notesText ? doc.splitTextToSize(notesText, contentWidth) : [];
-  const notesLineHeight = preset.notesFontSize * 0.42;
+  const wrappedNotes = notesText
+    ? (doc.splitTextToSize(notesText, contentWidth) as string[])
+    : [];
+  const notesHeadingSize = preset.notesFontSize + 0.4;
+  const notesHeadingHeight = notesHeadingSize * PT_TO_MM * 1.3;
+  const notesLineHeight = preset.notesFontSize * PT_TO_MM * notesLineHeightFactor;
   const notesBlockHeight =
     wrappedNotes.length > 0
-      ? 4.2 + wrappedNotes.length * notesLineHeight + 3
-      : 2;
-  const sigBlockHeight = preset.sigGap + 10;
+      ? preset.sectionGap +
+        notesHeadingHeight +
+        1.5 +
+        wrappedNotes.length * notesLineHeight +
+        preset.sectionGap
+      : 0;
+
+  const sigLabelSize = Math.max(6.8, preset.notesFontSize);
+  const sigNameSize = Math.max(7.0, preset.notesFontSize + 0.3);
+  const sigTitleSize = Math.max(6.4, preset.notesFontSize - 0.3);
+  const sigLabelHeight = sigLabelSize * PT_TO_MM * 1.25;
+  const sigNameHeight = sigNameSize * PT_TO_MM * 1.3;
+  const sigTitleHeight = companyProfile.preparedByTitle?.trim()
+    ? sigTitleSize * PT_TO_MM * 1.3
+    : 0;
+  const sigBlockHeight =
+    preset.sectionGap +
+    sigLabelHeight +
+    preset.sigGap +
+    3.8 +
+    sigNameHeight +
+    sigTitleHeight +
+    1;
+
   const reservedFooterHeight = notesBlockHeight + sigBlockHeight;
 
   // --- MAIN ITEMIZED GRID TABLE ---
@@ -348,15 +404,9 @@ function renderDocumentWithPreset(
           ? String(item.quantity)
           : '';
 
-      const unitPriceText =
-        item.unitPrice !== null &&
-        item.unitPrice !== undefined &&
-        Number.isFinite(item.unitPrice)
-          ? formatNumber(item.unitPrice)
-          : '';
-
+      const unitPriceText = formatPositiveNumberOrBlank(item.unitPrice);
       const effectiveAmt = getEffectiveLineAmount(item);
-      const amountText = effectiveAmt !== null ? formatNumber(effectiveAmt) : '';
+      const amountText = formatPositiveNumberOrBlank(effectiveAmt);
 
       const subItemCells = [
         {
@@ -415,15 +465,9 @@ function renderDocumentWithPreset(
       Number.isFinite(labor.quantity)
         ? String(labor.quantity)
         : '';
-    const laborUnitPrice =
-      labor.unitPrice !== null &&
-      labor.unitPrice !== undefined &&
-      Number.isFinite(labor.unitPrice)
-        ? formatNumber(labor.unitPrice)
-        : '';
+    const laborUnitPrice = formatPositiveNumberOrBlank(labor.unitPrice);
     const laborEffective = getEffectiveLineAmount(labor);
-    const laborAmtText =
-      laborEffective !== null ? formatNumber(laborEffective) : '';
+    const laborAmtText = formatPositiveNumberOrBlank(laborEffective);
 
     bodyRows.push([
       {
@@ -455,23 +499,27 @@ function renderDocumentWithPreset(
     quote.deliveryFee > 0 || quote.discount > 0 || quote.taxRate > 0;
   if (hasAdjustments) {
     bodyRows.push([
-      { content: '', colSpan: 4 },
-      { content: 'Subtotal:', styles: { halign: 'right', fontStyle: 'bold' } },
+      { content: '', colSpan: 3 },
+      {
+        content: 'Subtotal:',
+        colSpan: 2,
+        styles: { halign: 'right', fontStyle: 'bold' },
+      },
       { content: '' },
       { content: formatNumber(quote.subtotal), styles: { halign: 'right' } },
     ]);
     if (quote.deliveryFee > 0) {
       bodyRows.push([
-        { content: '', colSpan: 4 },
-        { content: 'Delivery:', styles: { halign: 'right' } },
+        { content: '', colSpan: 3 },
+        { content: 'Delivery:', colSpan: 2, styles: { halign: 'right' } },
         { content: '' },
         { content: formatNumber(quote.deliveryFee), styles: { halign: 'right' } },
       ]);
     }
     if (quote.discount > 0) {
       bodyRows.push([
-        { content: '', colSpan: 4 },
-        { content: 'Discount:', styles: { halign: 'right' } },
+        { content: '', colSpan: 3 },
+        { content: 'Discount:', colSpan: 2, styles: { halign: 'right' } },
         { content: '' },
         {
           content: `-${formatNumber(quote.discount)}`,
@@ -481,9 +529,10 @@ function renderDocumentWithPreset(
     }
     if (quote.taxRate > 0) {
       bodyRows.push([
-        { content: '', colSpan: 4 },
+        { content: '', colSpan: 3 },
         {
           content: `VAT (${quote.taxRate}%):`,
+          colSpan: 2,
           styles: { halign: 'right' },
         },
         { content: '' },
@@ -492,11 +541,12 @@ function renderDocumentWithPreset(
     }
   }
 
-  // Final Total Row: Total: right-aligned under Unit, Grand Total right-aligned under AMOUNT
+  // Final Total Row: Total: right-aligned cleanly across QTY+Unit, Grand Total under AMOUNT
   bodyRows.push([
-    { content: '', colSpan: 4 },
+    { content: '', colSpan: 3 },
     {
       content: 'Total:',
+      colSpan: 2,
       styles: { halign: 'right', fontStyle: 'bold', fillColor: [248, 250, 252] },
     },
     {
@@ -509,14 +559,24 @@ function renderDocumentWithPreset(
     },
   ]);
 
+  // Ensure NO. column is wide enough so "NO." never wraps onto two lines
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(preset.tableFontSize);
+  const noColWidth = Math.max(
+    12.5,
+    Math.ceil(doc.getTextWidth('NO.') + preset.cellPadX * 2 + 2.5)
+  );
+
   autoTable(doc, {
     startY: bannerBottomY,
     margin: {
       left: margin,
       right: margin,
-      bottom: allowOverflowClamp ? margin : margin + reservedFooterHeight,
+      bottom: allowMultiPage ? margin : margin + reservedFooterHeight,
     },
     theme: 'grid',
+    showHead: 'everyPage',
+    rowPageBreak: 'avoid',
     head: [
       [
         {
@@ -582,7 +642,7 @@ function renderDocumentWithPreset(
       },
     },
     columnStyles: {
-      0: { cellWidth: 9 },
+      0: { cellWidth: noColWidth },
       1: { cellWidth: 32 },
       2: { cellWidth: 'auto' },
       3: { cellWidth: 12 },
@@ -592,54 +652,63 @@ function renderDocumentWithPreset(
     },
   });
 
-  // Enforce strict single-page rendering when fallback clamp is used
-  while (doc.getNumberOfPages() > 1) {
-    doc.deletePage(doc.getNumberOfPages());
-  }
-  doc.setPage(1);
+  const tableBottomY = doc.lastAutoTable?.finalY ?? bannerBottomY + 30;
 
-  const tableBottomY = Math.min(
-    doc.lastAutoTable?.finalY ?? bannerBottomY + 30,
-    pageHeight - margin - sigBlockHeight - 2
-  );
-
-  // --- NOTES / WARRANTY REMARKS & SIGNATORY FOOTER (ALWAYS ON PAGE 1) ---
-  let cursorY = tableBottomY + 3.5;
-
-  if (wrappedNotes.length > 0) {
-    const maxNotesBottom = pageHeight - margin - sigBlockHeight - 2;
-    if (cursorY + 4 < maxNotesBottom) {
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(preset.notesFontSize + 0.3);
-      doc.setTextColor(15, 23, 42);
-      doc.text('Notes / Warranty Remarks:', margin, cursorY);
-      cursorY += 3.5;
-
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(preset.notesFontSize);
-      doc.setTextColor(51, 65, 85);
-      const maxNoteLines = Math.max(
-        1,
-        Math.floor((maxNotesBottom - cursorY) / notesLineHeight)
-      );
-      const notesToPrint = wrappedNotes.slice(0, maxNoteLines);
-      doc.text(notesToPrint, margin, cursorY);
-      cursorY += notesToPrint.length * notesLineHeight + 2;
+  if (!allowMultiPage) {
+    if (
+      doc.getNumberOfPages() > 1 ||
+      tableBottomY + reservedFooterHeight > pageHeight - margin + 0.5
+    ) {
+      return null;
     }
   }
 
-  // Signatory block pinned cleanly within Page 1
-  const sigBlockTopY = Math.min(
-    Math.max(cursorY + 1, pageHeight - margin - sigBlockHeight),
-    pageHeight - margin - sigBlockHeight
-  );
-  const sigLineY = sigBlockTopY + preset.sigGap;
+  // Position Notes & Signatory Footer dynamically after tableBottomY on the final page
+  const lastPage = doc.getNumberOfPages();
+  doc.setPage(lastPage);
+
+  let cursorY = tableBottomY + preset.sectionGap;
+
+  // --- NOTES / WARRANTY REMARKS (strictly below table & Total row) ---
+  if (wrappedNotes.length > 0) {
+    const neededNotesHeight =
+      notesHeadingHeight + 1.5 + wrappedNotes.length * notesLineHeight + preset.sectionGap;
+    if (allowMultiPage && cursorY + neededNotesHeight > pageHeight - margin) {
+      doc.addPage();
+      cursorY = margin;
+    }
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(notesHeadingSize);
+    doc.setTextColor(15, 23, 42);
+    doc.text('Notes / Warranty Remarks:', margin, cursorY + notesHeadingHeight * 0.72);
+    cursorY += notesHeadingHeight + 1.5;
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(preset.notesFontSize);
+    doc.setTextColor(51, 65, 85);
+    wrappedNotes.forEach((line, idx) => {
+      doc.text(line, margin, cursorY + idx * notesLineHeight + preset.notesFontSize * PT_TO_MM * 0.75);
+    });
+    cursorY += wrappedNotes.length * notesLineHeight + preset.sectionGap;
+  }
+
+  // --- SIGNATORY BLOCK (never overlaps Notes or Table) ---
+  if (allowMultiPage && cursorY + sigBlockHeight > pageHeight - margin) {
+    doc.addPage();
+    cursorY = margin;
+  }
+
+  const idealBottomSigY = pageHeight - margin - sigBlockHeight;
+  const sigBlockTopY = Math.max(cursorY + 1.5, idealBottomSigY);
+  const sigLabelY = sigBlockTopY + sigLabelHeight * 0.8;
+  const sigLineY = sigLabelY + preset.sigGap;
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(Math.max(6.8, preset.notesFontSize));
+  doc.setFontSize(sigLabelSize);
   doc.setTextColor(71, 85, 105);
-  doc.text('Prepared By:', margin, sigBlockTopY);
-  doc.text('Conforme:', pageWidth - margin - 60, sigBlockTopY);
+  doc.text('Prepared By:', margin, sigLabelY);
+  doc.text('Conforme:', pageWidth - margin - 60, sigLabelY);
 
   doc.setDrawColor(15, 23, 42);
   doc.setLineWidth(0.28);
@@ -647,7 +716,7 @@ function renderDocumentWithPreset(
   doc.line(pageWidth - margin - 60, sigLineY, pageWidth - margin, sigLineY);
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(Math.max(7.0, preset.notesFontSize + 0.3));
+  doc.setFontSize(sigNameSize);
   doc.setTextColor(15, 23, 42);
   doc.text(
     companyProfile.preparedByName?.trim() || 'Admin Staff',
@@ -656,10 +725,10 @@ function renderDocumentWithPreset(
   );
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(Math.max(6.4, preset.notesFontSize - 0.3));
+  doc.setFontSize(sigTitleSize);
   doc.setTextColor(71, 85, 105);
   if (companyProfile.preparedByTitle?.trim()) {
-    doc.text(companyProfile.preparedByTitle.trim(), margin, sigLineY + 7.2);
+    doc.text(companyProfile.preparedByTitle.trim(), margin, sigLineY + 3.8 + sigNameHeight);
   }
   doc.text(
     'Customer Signature Over Printed Name',
@@ -683,12 +752,13 @@ export function downloadQuotationPdf(
       LAYOUT_PRESETS[i],
       false
     );
-    if (candidate.getNumberOfPages() === 1) {
+    if (candidate) {
       finalDoc = candidate;
       break;
     }
   }
 
+  // Only allow clean multi-page flow if even the tightest single-page preset overflows
   if (!finalDoc) {
     finalDoc = renderDocumentWithPreset(
       quote,
@@ -697,6 +767,8 @@ export function downloadQuotationPdf(
       true
     );
   }
+
+  if (!finalDoc) return;
 
   const safeFilename = (
     quote.quoteNumber ||
