@@ -161,27 +161,97 @@ function renderDocumentWithPreset(
   const resolvedCompanyName =
     companyProfile.name?.trim() || DEFAULT_COMPANY_PROFILE.name;
 
-  // --- TOP BRAND + QUOTE METADATA (Dynamic measurement, zero overlap) ---
+  // --- TOP BRAND (OPTIONAL LOGO + COMPANY NAME) + QUOTE METADATA ---
+  const logoDataUrl = companyProfile.logoUrl?.trim() || '';
+  const leftBlockMaxWidth = contentWidth * 0.62;
+  let renderedLogoWidth = 0;
+  let renderedLogoHeight = 0;
+  let logoFormat: 'PNG' | 'JPEG' = 'PNG';
+  let hasValidLogo = false;
+
+  if (logoDataUrl) {
+    try {
+      const props = doc.getImageProperties(logoDataUrl);
+      const natW = props.width > 0 ? props.width : 1;
+      const natH = props.height > 0 ? props.height : 1;
+      const aspect = natW / natH;
+      const maxLogoHeight = Math.max(8.5, preset.headerTitleSize * 0.98);
+      const maxLogoWidth = Math.min(34, contentWidth * 0.22);
+
+      renderedLogoHeight = maxLogoHeight;
+      renderedLogoWidth = renderedLogoHeight * aspect;
+      if (renderedLogoWidth > maxLogoWidth) {
+        renderedLogoWidth = maxLogoWidth;
+        renderedLogoHeight = renderedLogoWidth / aspect;
+      }
+
+      const lower = logoDataUrl.toLowerCase();
+      logoFormat =
+        lower.startsWith('data:image/jpeg') || lower.startsWith('data:image/jpg')
+          ? 'JPEG'
+          : 'PNG';
+      hasValidLogo = true;
+    } catch {
+      hasValidLogo = false;
+      renderedLogoWidth = 0;
+      renderedLogoHeight = 0;
+    }
+  }
+
+  const logoGap = hasValidLogo ? 3.2 : 0;
+  const textX = margin + renderedLogoWidth + logoGap;
+  const textMaxWidth = Math.max(30, leftBlockMaxWidth - renderedLogoWidth - logoGap);
+
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(preset.headerTitleSize);
   doc.setTextColor(15, 23, 42);
   const titleLines = doc.splitTextToSize(
     resolvedCompanyName,
-    contentWidth * 0.62
+    textMaxWidth
   ) as string[];
   const titleLineHeight = preset.headerTitleSize * PT_TO_MM * 1.22;
-  const titleStartY = margin + preset.headerTitleSize * PT_TO_MM;
+  const titleBlockHeight = titleLines.length * titleLineHeight;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(preset.headerMetaSize);
+  const metaLineHeight = preset.headerMetaSize * PT_TO_MM * 1.35;
+  const metaBlockHeight = metaLineHeight * 2;
+
+  const leftBlockHeight = Math.max(renderedLogoHeight, titleBlockHeight);
+  const topBlockHeight = Math.max(leftBlockHeight, metaBlockHeight);
+
+  if (hasValidLogo) {
+    const logoY = margin + (topBlockHeight - renderedLogoHeight) / 2;
+    try {
+      doc.addImage(
+        logoDataUrl,
+        logoFormat,
+        margin,
+        logoY,
+        renderedLogoWidth,
+        renderedLogoHeight
+      );
+    } catch {
+      // Fallback safely to text-only header if jsPDF rejects image payload
+    }
+  }
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(preset.headerTitleSize);
+  doc.setTextColor(15, 23, 42);
+  const titleTopOffset = (topBlockHeight - titleBlockHeight) / 2;
+  const titleStartY =
+    margin + titleTopOffset + preset.headerTitleSize * PT_TO_MM * 0.85;
   titleLines.forEach((line, idx) => {
-    doc.text(line, margin, titleStartY + idx * titleLineHeight);
+    doc.text(line, textX, titleStartY + idx * titleLineHeight);
   });
-  const companyBottomY =
-    titleStartY + Math.max(0, titleLines.length - 1) * titleLineHeight;
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(preset.headerMetaSize);
   doc.setTextColor(71, 85, 105);
-  const metaLineHeight = preset.headerMetaSize * PT_TO_MM * 1.35;
-  const metaStartY = margin + preset.headerMetaSize * PT_TO_MM;
+  const metaTopOffset = (topBlockHeight - metaBlockHeight) / 2;
+  const metaStartY =
+    margin + metaTopOffset + preset.headerMetaSize * PT_TO_MM * 0.85;
   doc.text(
     `Quote #: ${quote.quoteNumber || '—'}`,
     pageWidth - margin,
@@ -194,9 +264,8 @@ function renderDocumentWithPreset(
     metaStartY + metaLineHeight,
     { align: 'right' }
   );
-  const metaBottomY = metaStartY + metaLineHeight;
 
-  const headerBottomY = Math.max(companyBottomY, metaBottomY) + preset.sectionGap;
+  const headerBottomY = margin + topBlockHeight + preset.sectionGap;
 
   // --- TOP CLIENT & COMPANY INFO BOX ---
   const clientLeftLines: string[] = [

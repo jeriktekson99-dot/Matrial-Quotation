@@ -9,6 +9,7 @@ export const DEFAULT_COMPANY_TITLE = 'Company Name';
 
 export const DEFAULT_COMPANY_PROFILE: CompanyProfile = {
   name: DEFAULT_COMPANY_TITLE,
+  logoUrl: '',
   address: '418 Industrial Avenue, Mandaluyong City, Metro Manila 1550',
   phone: '+63 (02) 8542-1900',
   email: 'sales@company.ph',

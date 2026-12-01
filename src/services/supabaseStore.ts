@@ -11,9 +11,32 @@ import {
   QuotationStatus,
 } from '../types/quotation';
 
+const LOGO_CACHE_KEY = 'quotation_portal_company_logo_v1';
+
+function loadCachedLogo(): string {
+  try {
+    return localStorage.getItem(LOGO_CACHE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function saveCachedLogo(logoUrl: string): void {
+  try {
+    if (logoUrl) {
+      localStorage.setItem(LOGO_CACHE_KEY, logoUrl);
+    } else {
+      localStorage.removeItem(LOGO_CACHE_KEY);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 interface CompanySettingsRow {
   id: number;
   name: string;
+  logo_url?: string | null;
   address: string;
   phone: string;
   email: string;
@@ -89,8 +112,14 @@ function toNumeric(value: number | string | null | undefined): number {
 }
 
 function mapCompanyRow(row: CompanySettingsRow): CompanyProfile {
+  const hasColumn = typeof row.logo_url === 'string';
+  const resolvedLogo = hasColumn ? row.logo_url || '' : loadCachedLogo();
+  if (hasColumn && row.logo_url) {
+    saveCachedLogo(row.logo_url);
+  }
   return {
     name: row.name || DEFAULT_COMPANY_PROFILE.name,
+    logoUrl: resolvedLogo,
     address: row.address ?? '',
     phone: row.phone ?? '',
     email: row.email ?? '',
@@ -196,7 +225,7 @@ export async function fetchAllAppData(): Promise<{
 
   const companyProfile = settingsRes.data
     ? mapCompanyRow(settingsRes.data)
-    : DEFAULT_COMPANY_PROFILE;
+    : { ...DEFAULT_COMPANY_PROFILE, logoUrl: loadCachedLogo() };
 
   return {
     companyProfile,
@@ -210,27 +239,51 @@ export async function saveCompanySettings(
   profile: CompanyProfile
 ): Promise<CompanyProfile> {
   const client = requireClient();
+  const normalizedLogo = profile.logoUrl?.trim() || '';
+  saveCachedLogo(normalizedLogo);
+
+  const basePayload = {
+    id: 1,
+    name: profile.name,
+    address: profile.address,
+    phone: profile.phone,
+    email: profile.email,
+    website: profile.website,
+    tax_id: profile.taxId,
+    prepared_by_name: profile.preparedByName,
+    prepared_by_title: profile.preparedByTitle,
+    updated_at: new Date().toISOString(),
+  };
+
   const { data, error } = await client
     .from('company_settings')
     .upsert(
       {
-        id: 1,
-        name: profile.name,
-        address: profile.address,
-        phone: profile.phone,
-        email: profile.email,
-        website: profile.website,
-        tax_id: profile.taxId,
-        prepared_by_name: profile.preparedByName,
-        prepared_by_title: profile.preparedByTitle,
-        updated_at: new Date().toISOString(),
+        ...basePayload,
+        logo_url: normalizedLogo,
       },
       { onConflict: 'id' }
     )
     .select('*')
     .single<CompanySettingsRow>();
 
-  if (error) throw error;
+  if (error) {
+    const msg = String(error.message || '').toLowerCase();
+    if (msg.includes('logo_url')) {
+      const fallback = await client
+        .from('company_settings')
+        .upsert(basePayload, { onConflict: 'id' })
+        .select('*')
+        .single<CompanySettingsRow>();
+      if (fallback.error) throw fallback.error;
+      return {
+        ...mapCompanyRow(fallback.data),
+        logoUrl: normalizedLogo,
+      };
+    }
+    throw error;
+  }
+
   return mapCompanyRow(data);
 }
 

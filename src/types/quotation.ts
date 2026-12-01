@@ -78,6 +78,7 @@ export interface Quotation {
 
 export interface CompanyProfile {
   name: string;
+  logoUrl?: string;
   address: string;
   phone: string;
   email: string;

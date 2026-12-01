@@ -28,11 +28,20 @@ export const A4Preview: React.FC<A4PreviewProps> = ({
   return (
     <div className="bg-white border border-slate-300 p-5 sm:p-6 text-[#0F172A] w-full text-[11px]">
       {/* Top Company Header + Quote # / Issue Date */}
-      <div className="flex items-start justify-between gap-4 mb-2.5">
-        <div className="text-sm font-bold text-[#0F172A]">
-          {resolvedCompanyName}
+      <div className="flex items-center justify-between gap-4 mb-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          {companyProfile.logoUrl && (
+            <img
+              src={companyProfile.logoUrl}
+              alt={resolvedCompanyName}
+              className="h-9 w-auto max-w-[130px] object-contain shrink-0"
+            />
+          )}
+          <div className="text-sm font-bold text-[#0F172A] leading-tight">
+            {resolvedCompanyName}
+          </div>
         </div>
-        <div className="text-right text-[10px] text-slate-600 leading-snug tabular-nums">
+        <div className="text-right text-[10px] text-slate-600 leading-snug tabular-nums shrink-0">
           <div>Quote #: {quotation.quoteNumber || '—'}</div>
           <div>Issue Date: {formatDisplayDate(quotation.issueDate)}</div>
         </div>

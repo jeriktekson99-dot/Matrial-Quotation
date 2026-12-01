@@ -5,6 +5,7 @@
 create table if not exists public.company_settings (
   id integer primary key default 1 check (id = 1),
   name text not null default 'Company Name',
+  logo_url text not null default '',
   address text not null default '',
   phone text not null default '',
   email text not null default '',
@@ -14,6 +15,9 @@ create table if not exists public.company_settings (
   prepared_by_title text not null default 'Sales Engineer',
   updated_at timestamptz not null default now()
 );
+
+alter table public.company_settings
+  add column if not exists logo_url text not null default '';
 
 -- 2. Saved Customers Directory
 create table if not exists public.customers (

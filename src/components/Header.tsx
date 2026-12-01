@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, LogOut, Pencil, Settings, X } from 'lucide-react';
+import { Check, ImagePlus, LogOut, Pencil, Settings, Trash2, X } from 'lucide-react';
 import { DEFAULT_COMPANY_TITLE } from '../data/defaults';
 import { AppView, CompanyProfile } from '../types/quotation';
 
@@ -18,6 +18,87 @@ const NAV_ITEMS: Array<{ id: AppView; label: string }> = [
   { id: 'catalog', label: 'Material Catalog' },
 ];
 
+const ACCEPTED_LOGO_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/svg+xml',
+  'image/webp',
+]);
+
+const MAX_LOGO_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_LOGO_DIMENSION = 480;
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Could not read the selected file.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Failed to read the selected file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function processLogoFile(file: File): Promise<string> {
+  const isAcceptedMime = ACCEPTED_LOGO_TYPES.has(file.type.toLowerCase());
+  const isAcceptedExt = /\.(png|jpe?g|svg|webp)$/i.test(file.name);
+  if (!isAcceptedMime && !isAcceptedExt) {
+    throw new Error('Please upload a PNG, JPG, SVG, or WebP image file.');
+  }
+  if (file.size > MAX_LOGO_FILE_BYTES) {
+    throw new Error('Logo image must be 5 MB or smaller.');
+  }
+
+  const rawDataUrl = await readFileAsDataUrl(file);
+
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const naturalW = img.naturalWidth || 360;
+      const naturalH = img.naturalHeight || 180;
+      const scale = Math.min(
+        1,
+        MAX_LOGO_DIMENSION / Math.max(naturalW, naturalH)
+      );
+      const targetW = Math.max(1, Math.round(naturalW * scale));
+      const targetH = Math.max(1, Math.round(naturalH * scale));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        if (file.type === 'image/png' || file.type === 'image/jpeg') {
+          resolve(rawDataUrl);
+          return;
+        }
+        reject(new Error('Unable to process logo image in this browser.'));
+        return;
+      }
+
+      ctx.clearRect(0, 0, targetW, targetH);
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+
+      const isJpeg =
+        file.type.toLowerCase() === 'image/jpeg' ||
+        file.type.toLowerCase() === 'image/jpg';
+      const converted = isJpeg
+        ? canvas.toDataURL('image/jpeg', 0.92)
+        : canvas.toDataURL('image/png');
+      resolve(converted);
+    };
+    img.onerror = () => {
+      reject(new Error('Invalid or corrupted image file.'));
+    };
+    img.src = rawDataUrl;
+  });
+}
+
 export const Header: React.FC<HeaderProps> = ({
   companyProfile,
   onUpdateCompanyProfile,
@@ -29,7 +110,11 @@ export const Header: React.FC<HeaderProps> = ({
   const [draftTitle, setDraftTitle] = useState(companyProfile.name);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [settingsDraft, setSettingsDraft] = useState<CompanyProfile>(companyProfile);
+  const [logoError, setLogoError] = useState('');
+  const [isProcessingLogo, setIsProcessingLogo] = useState(false);
+
   const inputRef = useRef<HTMLInputElement>(null);
+  const logoInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setDraftTitle(companyProfile.name);
@@ -58,11 +143,42 @@ export const Header: React.FC<HeaderProps> = ({
     setIsEditingTitle(false);
   };
 
+  const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setLogoError('');
+    setIsProcessingLogo(true);
+    try {
+      const normalizedDataUrl = await processLogoFile(file);
+      setSettingsDraft((prev) => ({
+        ...prev,
+        logoUrl: normalizedDataUrl,
+      }));
+    } catch (err) {
+      setLogoError(
+        err instanceof Error ? err.message : 'Unable to upload logo image.'
+      );
+    } finally {
+      setIsProcessingLogo(false);
+    }
+  };
+
+  const handleRemoveLogo = () => {
+    setLogoError('');
+    setSettingsDraft((prev) => ({
+      ...prev,
+      logoUrl: '',
+    }));
+  };
+
   const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
     onUpdateCompanyProfile({
       ...settingsDraft,
       name: settingsDraft.name.trim() || DEFAULT_COMPANY_TITLE,
+      logoUrl: settingsDraft.logoUrl?.trim() || '',
       address: settingsDraft.address.trim(),
       phone: settingsDraft.phone.trim(),
       website: settingsDraft.website.trim(),
@@ -77,7 +193,7 @@ export const Header: React.FC<HeaderProps> = ({
     <>
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 sm:gap-8">
-          <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             {isEditingTitle ? (
               <form
                 onSubmit={(e) => {
@@ -120,7 +236,14 @@ export const Header: React.FC<HeaderProps> = ({
                 </button>
               </form>
             ) : (
-              <div className="flex items-center gap-1 min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                {companyProfile.logoUrl && (
+                  <img
+                    src={companyProfile.logoUrl}
+                    alt=""
+                    className="h-7 w-auto max-w-[100px] object-contain shrink-0"
+                  />
+                )}
                 <button
                   type="button"
                   onClick={() => setIsEditingTitle(true)}
@@ -141,11 +264,12 @@ export const Header: React.FC<HeaderProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    setLogoError('');
                     setSettingsDraft(companyProfile);
                     setIsSettingsOpen(true);
                   }}
-                  aria-label="Company and PDF header settings"
-                  title="Company & PDF settings"
+                  aria-label="Company logo and PDF header settings"
+                  title="Company Logo & PDF Settings"
                   className="p-1 text-slate-400 hover:text-[#0F172A] hover:bg-[#F8FAFC] rounded transition-colors cursor-pointer shrink-0"
                 >
                   <Settings className="w-3.5 h-3.5" />
@@ -198,7 +322,7 @@ export const Header: React.FC<HeaderProps> = ({
           aria-modal="true"
           aria-labelledby="company-settings-title"
         >
-          <div className="bg-white border border-slate-200 rounded-lg max-w-lg w-full p-6">
+          <div className="bg-white border border-slate-200 rounded-lg max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-4 border-b border-slate-200">
               <div>
                 <h2
@@ -208,7 +332,7 @@ export const Header: React.FC<HeaderProps> = ({
                   Company &amp; PDF Header Settings
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  These details appear in the navigation bar and exported A4 quotation PDFs.
+                  Configure your logo, company details, and signatory for exported A4 PDFs.
                 </p>
               </div>
               <button
@@ -222,6 +346,75 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
 
             <form onSubmit={handleSaveSettings} className="mt-4 space-y-4">
+              {/* Company Logo Upload & Preview */}
+              <div className="bg-[#F8FAFC] border border-slate-200 rounded-md p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-medium text-slate-700">
+                      Company Logo
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      PNG, JPG, SVG, or WebP (PNG/JPG recommended). Placed left of Company Name on PDFs.
+                    </p>
+                  </div>
+                </div>
+
+                {settingsDraft.logoUrl && (
+                  <div className="bg-white border border-slate-200 rounded px-3 py-2.5 flex items-center gap-3">
+                    <img
+                      src={settingsDraft.logoUrl}
+                      alt="Company logo preview"
+                      className="h-10 w-auto max-w-[140px] object-contain shrink-0"
+                    />
+                    <span className="text-sm font-semibold text-[#0F172A] truncate">
+                      {settingsDraft.name.trim() || DEFAULT_COMPANY_TITLE}
+                    </span>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={logoInputRef}
+                    type="file"
+                    accept=".png,.jpg,.jpeg,.svg,.webp,image/png,image/jpeg,image/svg+xml,image/webp"
+                    onChange={(e) => void handleLogoFileChange(e)}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={isProcessingLogo}
+                    onClick={() => logoInputRef.current?.click()}
+                    className="h-8 px-3 text-xs font-medium text-[#0F172A] bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-60 rounded transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <ImagePlus className="w-3.5 h-3.5" />
+                    <span>
+                      {isProcessingLogo
+                        ? 'Processing...'
+                        : settingsDraft.logoUrl
+                          ? 'Change Logo'
+                          : 'Upload Logo'}
+                    </span>
+                  </button>
+
+                  {settingsDraft.logoUrl && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveLogo}
+                      className="h-8 px-3 text-xs font-medium text-red-600 bg-white border border-slate-200 hover:bg-red-50 hover:border-red-200 rounded transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Remove Logo</span>
+                    </button>
+                  )}
+                </div>
+
+                {logoError && (
+                  <p role="alert" className="text-xs text-red-600">
+                    {logoError}
+                  </p>
+                )}
+              </div>
+
               <div>
                 <label
                   htmlFor="setting-company-name"
@@ -354,7 +547,8 @@ export const Header: React.FC<HeaderProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="h-9 px-4 text-sm font-medium text-white bg-[#0F172A] hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
+                  disabled={isProcessingLogo}
+                  className="h-9 px-4 text-sm font-medium text-white bg-[#0F172A] hover:bg-slate-800 disabled:opacity-60 rounded-md transition-colors cursor-pointer"
                 >
                   Save Settings
                 </button>
