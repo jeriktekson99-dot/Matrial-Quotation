@@ -12,7 +12,10 @@ import {
   QuotationBuilder,
   QuotationFormState,
 } from './components/QuotationBuilder';
-import { QuotationHistory } from './components/QuotationHistory';
+import {
+  AssignCustomerTarget,
+  QuotationHistory,
+} from './components/QuotationHistory';
 import { DEFAULT_COMPANY_PROFILE } from './data/defaults';
 import { supabase } from './lib/supabase';
 import {
@@ -22,6 +25,7 @@ import {
   fetchAllAppData,
   saveCompanySettings,
   updateMaterial,
+  updateQuotationCustomerAssignment,
   updateQuotationStatus,
   upsertCustomer,
   upsertQuotation,
@@ -153,21 +157,15 @@ export default function App() {
     for (const quote of quotations) {
       if (quote.customerId) {
         counts[quote.customerId] = (counts[quote.customerId] || 0) + 1;
-      } else {
-        const matched = customers.find(
-          (c) =>
-            (quote.customerEmail &&
-              c.email &&
-              c.email.toLowerCase() === quote.customerEmail.toLowerCase()) ||
-            c.name.toLowerCase() === quote.customerName.toLowerCase()
-        );
-        if (matched) {
-          counts[matched.id] = (counts[matched.id] || 0) + 1;
-        }
       }
     }
     return counts;
-  }, [quotations, customers]);
+  }, [quotations]);
+
+  const unassignedQuotations = useMemo(
+    () => quotations.filter((quote) => !quote.customerId),
+    [quotations]
+  );
 
   const handleSignOut = async () => {
     if (!supabase) return;
@@ -245,12 +243,16 @@ export default function App() {
 
   const handleSaveQuotation = async (
     quote: Quotation,
-    shouldDownloadPdf: boolean
+    shouldDownloadPdf: boolean,
+    assignToCustomer: boolean
   ): Promise<boolean> => {
     setDbError('');
     try {
       const now = new Date().toISOString();
-      const savedCustomer = await resolveCustomerForQuote(quote, now);
+      const assignedCustomer =
+        assignToCustomer || Boolean(quote.customerId)
+          ? await resolveCustomerForQuote(quote, now)
+          : null;
 
       const existingNames = new Map<string, MaterialItem>();
       for (const mat of catalog) {
@@ -305,7 +307,7 @@ export default function App() {
 
       const finalQuotePayload: Quotation = {
         ...quote,
-        customerId: savedCustomer.id,
+        customerId: assignedCustomer ? assignedCustomer.id : undefined,
         groups: normalizedGroups,
         items: normalizedGroups.flatMap((g) => g.items),
       };
@@ -326,6 +328,7 @@ export default function App() {
         documentTitle: savedQuote.documentTitle,
         issueDate: savedQuote.issueDate,
         customerId: savedQuote.customerId,
+        assignToCustomer: Boolean(savedQuote.customerId),
         customerName: savedQuote.customerName,
         customerEmail: savedQuote.customerEmail,
         customerPhone: savedQuote.customerPhone,
@@ -357,6 +360,97 @@ export default function App() {
     }
   };
 
+  const handleAssignQuotationToCustomer = async (
+    quote: Quotation,
+    target: AssignCustomerTarget
+  ): Promise<boolean> => {
+    setDbError('');
+    try {
+      const now = new Date().toISOString();
+      let targetCustomerId = target.existingCustomerId;
+
+      if (!targetCustomerId && target.newCustomer) {
+        const savedCustomer = await upsertCustomer({
+          id: createUid('cust'),
+          name: target.newCustomer.name.trim(),
+          email: target.newCustomer.email.trim(),
+          phone: target.newCustomer.phone.trim(),
+          company: target.newCustomer.company.trim(),
+          deliveryAddress: target.newCustomer.deliveryAddress.trim(),
+          createdAt: now,
+          updatedAt: now,
+        });
+        targetCustomerId = savedCustomer.id;
+        setCustomers((prev) => [savedCustomer, ...prev]);
+      }
+
+      if (!targetCustomerId) return false;
+
+      await updateQuotationCustomerAssignment(quote.id, targetCustomerId, now);
+
+      setQuotations((prev) =>
+        prev.map((q) =>
+          q.id === quote.id
+            ? { ...q, customerId: targetCustomerId, updatedAt: now }
+            : q
+        )
+      );
+
+      if (formState.id === quote.id) {
+        setFormState((prev) => ({
+          ...prev,
+          customerId: targetCustomerId,
+          assignToCustomer: true,
+        }));
+      }
+
+      return true;
+    } catch (err) {
+      setDbError(
+        getReadableError(err, 'Failed to assign quotation to customer.')
+      );
+      return false;
+    }
+  };
+
+  const handleUnassignQuotationFromCustomer = async (quote: Quotation) => {
+    const now = new Date().toISOString();
+    const previousQuotations = quotations;
+    const previousCustomerId = quote.customerId;
+
+    setQuotations((prev) =>
+      prev.map((q) =>
+        q.id === quote.id
+          ? { ...q, customerId: undefined, updatedAt: now }
+          : q
+      )
+    );
+    if (formState.id === quote.id) {
+      setFormState((prev) => ({
+        ...prev,
+        customerId: undefined,
+        assignToCustomer: false,
+      }));
+    }
+
+    setDbError('');
+    try {
+      await updateQuotationCustomerAssignment(quote.id, null, now);
+    } catch (err) {
+      setQuotations(previousQuotations);
+      if (formState.id === quote.id) {
+        setFormState((prev) => ({
+          ...prev,
+          customerId: previousCustomerId,
+          assignToCustomer: Boolean(previousCustomerId),
+        }));
+      }
+      setDbError(
+        getReadableError(err, 'Failed to unassign quotation from customer.')
+      );
+    }
+  };
+
   const handleResetForm = () => {
     setFormState(createBlankFormState(generateNextQuoteNumber(quotations)));
   };
@@ -369,6 +463,7 @@ export default function App() {
       documentTitle: quote.documentTitle || '',
       issueDate: quote.issueDate,
       customerId: quote.customerId,
+      assignToCustomer: Boolean(quote.customerId),
       customerName: quote.customerName,
       customerEmail: quote.customerEmail,
       customerPhone: quote.customerPhone,
@@ -413,6 +508,7 @@ export default function App() {
     setFormState({
       ...blank,
       customerId: customer.id,
+      assignToCustomer: true,
       customerName: customer.name,
       customerEmail: customer.email,
       customerPhone: customer.phone,
@@ -430,6 +526,7 @@ export default function App() {
       documentTitle: quote.documentTitle || '',
       issueDate: today,
       customerId: quote.customerId,
+      assignToCustomer: Boolean(quote.customerId),
       customerName: quote.customerName,
       customerEmail: quote.customerEmail,
       customerPhone: quote.customerPhone,
@@ -623,7 +720,8 @@ export default function App() {
 
             {activeView === 'history' && (
               <QuotationHistory
-                quotations={quotations}
+                quotations={unassignedQuotations}
+                customers={customers}
                 onOpenQuotation={handleOpenQuotation}
                 onDuplicateQuotation={handleDuplicateQuotation}
                 onDownloadPdf={(quote) =>
@@ -632,6 +730,7 @@ export default function App() {
                 onUpdateStatus={(id, status) =>
                   void handleUpdateQuotationStatus(id, status)
                 }
+                onAssignToCustomer={handleAssignQuotationToCustomer}
                 onDeleteQuotation={(id) => void handleDeleteQuotation(id)}
                 onCreateNew={() => {
                   handleResetForm();
@@ -645,10 +744,14 @@ export default function App() {
                 customers={customers}
                 quotations={quotations}
                 onOpenQuotation={handleOpenQuotation}
+                onDuplicateQuotation={handleDuplicateQuotation}
                 onDownloadPdf={(quote) =>
                   downloadQuotationPdf(quote, companyProfile)
                 }
                 onNewQuoteForCustomer={handleNewQuoteForCustomer}
+                onUnassignFromCustomer={(quote) =>
+                  void handleUnassignQuotationFromCustomer(quote)
+                }
               />
             )}
 

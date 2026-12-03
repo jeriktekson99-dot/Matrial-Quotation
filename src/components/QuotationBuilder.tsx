@@ -9,6 +9,7 @@ import {
   RotateCcw,
   Save,
   Trash2,
+  UserCheck,
   X,
 } from 'lucide-react';
 import { COMMON_UNITS } from '../data/defaults';
@@ -40,6 +41,7 @@ export interface QuotationFormState {
   documentTitle: string;
   issueDate: string;
   customerId?: string;
+  assignToCustomer?: boolean;
   customerName: string;
   customerEmail: string;
   customerPhone: string;
@@ -63,7 +65,11 @@ interface QuotationBuilderProps {
   formState: QuotationFormState;
   isEditing: boolean;
   onChangeForm: React.Dispatch<React.SetStateAction<QuotationFormState>>;
-  onSaveQuotation: (quote: Quotation, downloadPdf: boolean) => Promise<boolean>;
+  onSaveQuotation: (
+    quote: Quotation,
+    downloadPdf: boolean,
+    assignToCustomer: boolean
+  ) => Promise<boolean>;
   onResetForm: () => void;
 }
 
@@ -108,6 +114,7 @@ export function createBlankFormState(nextQuoteNumber: string): QuotationFormStat
     documentTitle: '',
     issueDate: today,
     customerId: undefined,
+    assignToCustomer: false,
     customerName: '',
     customerEmail: '',
     customerPhone: '',
@@ -216,6 +223,7 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
     onChangeForm((prev) => ({
       ...prev,
       customerId: customer.id,
+      assignToCustomer: true,
       customerName: customer.name,
       customerEmail: customer.email,
       customerPhone: customer.phone,
@@ -230,6 +238,7 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
     onChangeForm((prev) => ({
       ...prev,
       customerId: undefined,
+      assignToCustomer: false,
       customerName: '',
       customerEmail: '',
       customerPhone: '',
@@ -441,15 +450,20 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
       updatedAt: now,
     };
 
+    const shouldAssign = Boolean(formState.customerId || formState.assignToCustomer);
     setIsSaving(true);
     try {
-      const saved = await onSaveQuotation(quoteToSave, downloadPdf);
+      const saved = await onSaveQuotation(quoteToSave, downloadPdf, shouldAssign);
       if (saved) {
         setValidationError('');
         setFeedbackMessage(
-          downloadPdf
-            ? `Quotation ${quoteToSave.quoteNumber} and customer record saved; A4 PDF downloaded.`
-            : `Quotation ${quoteToSave.quoteNumber} and customer record saved.`
+          shouldAssign
+            ? downloadPdf
+              ? `Quotation ${quoteToSave.quoteNumber} assigned to customer and A4 PDF downloaded.`
+              : `Quotation ${quoteToSave.quoteNumber} saved and assigned to Customers tab.`
+            : downloadPdf
+              ? `Quotation ${quoteToSave.quoteNumber} saved to Quotation History and A4 PDF downloaded.`
+              : `Quotation ${quoteToSave.quoteNumber} saved to Quotation History.`
         );
       } else {
         setValidationError('Failed to save quotation to the database.');
@@ -630,6 +644,54 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
                 onSelectCustomer={handleSelectSavedCustomer}
                 onClearSelection={handleClearCustomerSelection}
               />
+
+              {formState.customerId ? (
+                <div className="bg-blue-50/70 border border-blue-200 rounded-md px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-start sm:items-center gap-2 text-xs text-slate-700">
+                    <UserCheck className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5 sm:mt-0" />
+                    <span>
+                      Assigned to customer{' '}
+                      <span className="font-semibold text-[#0F172A]">
+                        {customers.find((c) => c.id === formState.customerId)?.name ||
+                          formState.customerName}
+                      </span>{' '}
+                      (stored under the Customers tab).
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setValidationError('');
+                      setFeedbackMessage('');
+                      onChangeForm((prev) => ({
+                        ...prev,
+                        customerId: undefined,
+                        assignToCustomer: false,
+                      }));
+                    }}
+                    className="text-xs font-medium text-slate-600 hover:text-[#0F172A] hover:underline self-start sm:self-auto whitespace-nowrap cursor-pointer"
+                  >
+                    Unassign from Customer
+                  </button>
+                </div>
+              ) : (
+                <label className="bg-white border border-slate-200 rounded-md px-3.5 py-2.5 flex items-start gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(formState.assignToCustomer)}
+                    onChange={(e) =>
+                      updateField('assignToCustomer', e.target.checked)
+                    }
+                    className="mt-0.5 w-4 h-4 rounded border-slate-300 text-[#2563EB] focus:ring-[#2563EB]"
+                  />
+                  <span className="text-xs text-slate-600 leading-relaxed">
+                    <span className="font-medium text-[#0F172A]">
+                      Assign to Customer on save
+                    </span>{' '}
+                    — saves this customer profile and moves the quotation to the Customers tab (leave unchecked to keep in Quotation History).
+                  </span>
+                </label>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>

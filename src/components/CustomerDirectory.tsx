@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Copy,
   Download,
   FilePlus,
   Pencil,
   Search,
+  UserMinus,
   Users,
 } from 'lucide-react';
 import { CustomerProfile, Quotation } from '../types/quotation';
@@ -18,16 +20,20 @@ interface CustomerDirectoryProps {
   customers: CustomerProfile[];
   quotations: Quotation[];
   onOpenQuotation: (quote: Quotation) => void;
+  onDuplicateQuotation: (quote: Quotation) => void;
   onDownloadPdf: (quote: Quotation) => void;
   onNewQuoteForCustomer: (customer: CustomerProfile) => void;
+  onUnassignFromCustomer: (quote: Quotation) => void;
 }
 
 export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
   customers,
   quotations,
   onOpenQuotation,
+  onDuplicateQuotation,
   onDownloadPdf,
   onNewQuoteForCustomer,
+  onUnassignFromCustomer,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(
@@ -37,19 +43,10 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
   const quotesByCustomer = useMemo(() => {
     const map = new Map<string, Quotation[]>();
     for (const quote of quotations) {
-      const key =
-        quote.customerId ||
-        customers.find(
-          (c) =>
-            (quote.customerEmail &&
-              c.email &&
-              c.email.toLowerCase() === quote.customerEmail.toLowerCase()) ||
-            c.name.toLowerCase() === quote.customerName.toLowerCase()
-        )?.id;
-      if (!key) continue;
-      const existing = map.get(key) || [];
+      if (!quote.customerId) continue;
+      const existing = map.get(quote.customerId) || [];
       existing.push(quote);
-      map.set(key, existing);
+      map.set(quote.customerId, existing);
     }
     for (const [key, list] of map.entries()) {
       map.set(
@@ -58,7 +55,7 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
       );
     }
     return map;
-  }, [customers, quotations]);
+  }, [quotations]);
 
   const filteredCustomers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -98,7 +95,7 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
         <div>
           <h1 className="text-xl font-semibold text-[#0F172A]">Saved Customers</h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            View customer contact profiles alongside their past quotations, project needs, and locked pricing.
+            View customer contact profiles alongside their assigned quotations, project needs, and locked pricing.
           </p>
         </div>
         <span className="text-xs text-slate-500 tabular-nums">
@@ -113,7 +110,7 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
             No saved customers yet
           </h2>
           <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-            Customer profiles are automatically saved whenever you save a draft or download a quotation PDF.
+            Assign a quotation to a customer in the builder or from Quotation History to organize customer records here.
           </p>
         </div>
       ) : (
@@ -199,7 +196,7 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
             </div>
           </div>
 
-          {/* Right: Selected Customer Profile & Linked Quotations */}
+          {/* Right: Selected Customer Profile & Assigned Quotations */}
           <div className="lg:col-span-8 space-y-6">
             {selectedCustomer ? (
               <>
@@ -251,7 +248,7 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
                 <section className="space-y-4">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-semibold text-[#0F172A]">
-                      Past Quotations &amp; Requested Materials
+                      Assigned Quotations &amp; Requested Materials
                     </h3>
                     <span className="text-xs text-slate-500 tabular-nums">
                       {selectedQuotes.length}{' '}
@@ -287,8 +284,8 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
                             )}
                           </div>
 
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="text-sm font-semibold text-[#0F172A] tabular-nums mr-2">
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <span className="text-sm font-semibold text-[#0F172A] tabular-nums mr-1">
                               {formatCurrency(quote.grandTotal)}
                             </span>
                             <button
@@ -301,11 +298,28 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
                             </button>
                             <button
                               type="button"
+                              onClick={() => onDuplicateQuotation(quote)}
+                              className="h-8 px-2.5 text-xs font-medium text-[#0F172A] bg-white border border-slate-200 hover:bg-slate-50 rounded transition-colors inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>Duplicate</span>
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => onDownloadPdf(quote)}
                               className="h-8 px-2.5 text-xs font-medium text-[#0F172A] bg-white border border-slate-200 hover:bg-slate-50 rounded transition-colors inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
                             >
                               <Download className="w-3.5 h-3.5" />
                               <span>PDF</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onUnassignFromCustomer(quote)}
+                              title="Move quotation back to uncategorized Quotation History"
+                              className="h-8 px-2.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 hover:text-[#0F172A] hover:bg-slate-50 rounded transition-colors inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                            >
+                              <UserMinus className="w-3.5 h-3.5" />
+                              <span>Unassign from Customer</span>
                             </button>
                           </div>
                         </div>
@@ -370,12 +384,13 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
                                       </td>
                                       <td className="py-2.5 px-2 text-right text-slate-700 tabular-nums whitespace-nowrap">
                                         {item.unitPrice !== null &&
-                                        item.unitPrice !== undefined
+                                        item.unitPrice !== undefined &&
+                                        item.unitPrice > 0
                                           ? formatCurrency(item.unitPrice)
                                           : '—'}
                                       </td>
                                       <td className="py-2.5 pl-2 pr-5 text-right font-medium text-[#0F172A] tabular-nums whitespace-nowrap">
-                                        {effectiveAmt !== null
+                                        {effectiveAmt !== null && effectiveAmt > 0
                                           ? formatCurrency(effectiveAmt)
                                           : '—'}
                                       </td>
@@ -399,14 +414,17 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
                                   </td>
                                   <td className="py-2.5 px-2 text-right text-slate-700 tabular-nums whitespace-nowrap">
                                     {quote.labor.unitPrice !== null &&
-                                    quote.labor.unitPrice !== undefined
+                                    quote.labor.unitPrice !== undefined &&
+                                    quote.labor.unitPrice > 0
                                       ? formatCurrency(quote.labor.unitPrice)
                                       : '—'}
                                   </td>
                                   <td className="py-2.5 pl-2 pr-5 text-right font-medium text-[#0F172A] tabular-nums whitespace-nowrap">
                                     {(() => {
                                       const amt = getEffectiveLineAmount(quote.labor);
-                                      return amt !== null ? formatCurrency(amt) : '—';
+                                      return amt !== null && amt > 0
+                                        ? formatCurrency(amt)
+                                        : '—';
                                     })()}
                                   </td>
                                 </tr>
@@ -418,7 +436,7 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
                     ))
                   ) : (
                     <div className="bg-white border border-slate-200 rounded-lg p-8 text-center text-xs text-slate-500">
-                      No quotations linked to this customer yet.
+                      No quotations currently assigned to this customer.
                     </div>
                   )}
                 </section>

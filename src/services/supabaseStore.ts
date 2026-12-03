@@ -410,6 +410,20 @@ export async function updateQuotationStatus(
   if (error) throw error;
 }
 
+export async function updateQuotationCustomerAssignment(
+  id: string,
+  customerId: string | null,
+  updatedAt: string
+): Promise<void> {
+  const client = requireClient();
+  const { error } = await client
+    .from('quotations')
+    .update({ customer_id: customerId, updated_at: updatedAt })
+    .eq('id', id);
+
+  if (error) throw error;
+}
+
 export async function deleteQuotation(id: string): Promise<void> {
   const client = requireClient();
   const { error } = await client.from('quotations').delete().eq('id', id);
