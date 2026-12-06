@@ -211,9 +211,18 @@ export function roundTwo(num: number): number {
   return Math.round((num + Number.EPSILON) * 100) / 100;
 }
 
+let uidCounter = 0;
+
 export function createUid(prefix = 'id'): string {
+  uidCounter = (uidCounter + 1) % 1_000_000;
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+    return `${prefix}-${crypto.randomUUID()}`;
   }
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(12);
+    crypto.getRandomValues(bytes);
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `${prefix}-${Date.now().toString(36)}-${uidCounter.toString(36)}-${hex}`;
+  }
+  return `${prefix}-${Date.now().toString(36)}-${uidCounter.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }

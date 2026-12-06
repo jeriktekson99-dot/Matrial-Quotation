@@ -317,14 +317,17 @@ export async function createMaterial(item: MaterialItem): Promise<MaterialItem> 
   const client = requireClient();
   const { data, error } = await client
     .from('materials')
-    .insert({
-      id: item.id,
-      name: item.name,
-      specs: item.specs,
-      unit: item.unit,
-      unit_price: item.unitPrice,
-      updated_at: item.updatedAt,
-    })
+    .upsert(
+      {
+        id: item.id,
+        name: item.name,
+        specs: item.specs,
+        unit: item.unit,
+        unit_price: item.unitPrice,
+        updated_at: item.updatedAt,
+      },
+      { onConflict: 'id' }
+    )
     .select('*')
     .single<MaterialRow>();
 

@@ -276,12 +276,13 @@ export default function App() {
               });
               continue;
             }
+            const rawPrice = item.unitPrice ?? item.amount ?? 0;
             const newMaterial = await createMaterial({
               id: createUid('mat'),
               name: item.name.trim(),
               specs: item.specs.trim(),
               unit: item.unit.trim() || 'pcs',
-              unitPrice: item.unitPrice ?? item.amount ?? 0,
+              unitPrice: Number.isFinite(rawPrice) ? Math.max(0, rawPrice) : 0,
               updatedAt: now,
             });
             newlyCreatedMaterials.push(newMaterial);
@@ -302,7 +303,13 @@ export default function App() {
       }
 
       if (newlyCreatedMaterials.length > 0) {
-        setCatalog((prev) => [...newlyCreatedMaterials, ...prev]);
+        setCatalog((prev) => {
+          const createdIds = new Set(newlyCreatedMaterials.map((m) => m.id));
+          return [
+            ...newlyCreatedMaterials,
+            ...prev.filter((m) => !createdIds.has(m.id)),
+          ];
+        });
       }
 
       const finalQuotePayload: Quotation = {
@@ -620,7 +627,7 @@ export default function App() {
     setDbError('');
     try {
       const saved = await createMaterial(item);
-      setCatalog((prev) => [saved, ...prev]);
+      setCatalog((prev) => [saved, ...prev.filter((m) => m.id !== saved.id)]);
     } catch (err) {
       setDbError(getReadableError(err, 'Failed to add material to catalog.'));
     }
