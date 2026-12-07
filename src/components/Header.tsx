@@ -1,5 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, ImagePlus, LogOut, Pencil, Settings, Trash2, X } from 'lucide-react';
+import {
+  Check,
+  ImagePlus,
+  LogOut,
+  Menu,
+  Pencil,
+  Settings,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { DEFAULT_COMPANY_TITLE } from '../data/defaults';
 import { AppView, CompanyProfile } from '../types/quotation';
 
@@ -112,9 +121,11 @@ export const Header: React.FC<HeaderProps> = ({
   const [settingsDraft, setSettingsDraft] = useState<CompanyProfile>(companyProfile);
   const [logoError, setLogoError] = useState('');
   const [isProcessingLogo, setIsProcessingLogo] = useState(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
+  const mobileMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setDraftTitle(companyProfile.name);
@@ -127,6 +138,32 @@ export const Header: React.FC<HeaderProps> = ({
       inputRef.current.select();
     }
   }, [isEditingTitle]);
+
+  useEffect(() => {
+    if (!isMobileMenuOpen) return;
+
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        mobileMenuRef.current &&
+        !mobileMenuRef.current.contains(event.target as Node)
+      ) {
+        setIsMobileMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsMobileMenuOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isMobileMenuOpen]);
 
   const commitTitle = () => {
     const trimmed = draftTitle.trim() || DEFAULT_COMPANY_TITLE;
@@ -191,16 +228,16 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <>
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 sm:gap-8">
-          <div className="flex items-center gap-2 min-w-0">
+      <header className="bg-white border-b border-slate-200 sticky top-0 z-30 w-full">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 md:gap-6 flex-nowrap overflow-x-hidden">
+          <div className="flex items-center gap-2 min-w-0 flex-1 md:flex-initial">
             {isEditingTitle ? (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
                   commitTitle();
                 }}
-                className="flex items-center gap-1.5"
+                className="flex items-center gap-1.5 min-w-0 max-w-full"
               >
                 <input
                   ref={inputRef}
@@ -215,13 +252,13 @@ export const Header: React.FC<HeaderProps> = ({
                   }}
                   placeholder={DEFAULT_COMPANY_TITLE}
                   aria-label="Company title"
-                  className="h-8 w-44 sm:w-56 px-2.5 text-sm font-semibold text-[#0F172A] bg-white border border-[#2563EB] rounded focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                  className="h-9 min-w-0 w-36 sm:w-52 px-2.5 text-sm font-semibold text-[#0F172A] bg-white border border-[#2563EB] rounded focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
                 />
                 <button
                   type="submit"
                   aria-label="Save company title"
                   title="Save title"
-                  className="h-8 w-8 inline-flex items-center justify-center text-white bg-[#0F172A] hover:bg-slate-800 rounded transition-colors cursor-pointer shrink-0"
+                  className="h-9 w-9 inline-flex items-center justify-center text-white bg-[#0F172A] hover:bg-slate-800 rounded transition-colors cursor-pointer shrink-0"
                 >
                   <Check className="w-3.5 h-3.5" />
                 </button>
@@ -230,25 +267,25 @@ export const Header: React.FC<HeaderProps> = ({
                   onClick={cancelEdit}
                   aria-label="Cancel editing company title"
                   title="Cancel"
-                  className="h-8 w-8 inline-flex items-center justify-center text-slate-500 hover:text-[#0F172A] hover:bg-[#F8FAFC] border border-slate-200 rounded transition-colors cursor-pointer shrink-0"
+                  className="h-9 w-9 inline-flex items-center justify-center text-slate-500 hover:text-[#0F172A] hover:bg-[#F8FAFC] border border-slate-200 rounded transition-colors cursor-pointer shrink-0"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               </form>
             ) : (
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
                 {companyProfile.logoUrl && (
                   <img
                     src={companyProfile.logoUrl}
                     alt=""
-                    className="h-7 w-auto max-w-[100px] object-contain shrink-0"
+                    className="h-7 w-auto max-w-[80px] sm:max-w-[100px] object-contain shrink-0"
                   />
                 )}
                 <button
                   type="button"
                   onClick={() => setIsEditingTitle(true)}
                   title="Click to edit company title"
-                  className="text-sm sm:text-base font-semibold text-[#0F172A] whitespace-nowrap truncate hover:text-[#2563EB] transition-colors cursor-pointer text-left"
+                  className="text-sm sm:text-base font-semibold text-[#0F172A] whitespace-nowrap truncate hover:text-[#2563EB] transition-colors cursor-pointer text-left min-w-0"
                 >
                   {companyProfile.name || DEFAULT_COMPANY_TITLE}
                 </button>
@@ -257,7 +294,7 @@ export const Header: React.FC<HeaderProps> = ({
                   onClick={() => setIsEditingTitle(true)}
                   aria-label="Edit company title"
                   title="Edit company title"
-                  className="p-1 text-slate-400 hover:text-[#0F172A] hover:bg-[#F8FAFC] rounded transition-colors cursor-pointer shrink-0"
+                  className="h-9 w-9 sm:h-7 sm:w-7 inline-flex items-center justify-center text-slate-400 hover:text-[#0F172A] hover:bg-[#F8FAFC] rounded transition-colors cursor-pointer shrink-0"
                 >
                   <Pencil className="w-3.5 h-3.5" />
                 </button>
@@ -266,11 +303,12 @@ export const Header: React.FC<HeaderProps> = ({
                   onClick={() => {
                     setLogoError('');
                     setSettingsDraft(companyProfile);
+                    setIsMobileMenuOpen(false);
                     setIsSettingsOpen(true);
                   }}
                   aria-label="Company logo and PDF header settings"
                   title="Company Logo & PDF Settings"
-                  className="p-1 text-slate-400 hover:text-[#0F172A] hover:bg-[#F8FAFC] rounded transition-colors cursor-pointer shrink-0"
+                  className="h-9 w-9 sm:h-7 sm:w-7 inline-flex items-center justify-center text-slate-400 hover:text-[#0F172A] hover:bg-[#F8FAFC] rounded transition-colors cursor-pointer shrink-0"
                 >
                   <Settings className="w-3.5 h-3.5" />
                 </button>
@@ -278,9 +316,10 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           </div>
 
+          {/* Desktop Navigation (>= 768px) */}
           <nav
             aria-label="Primary Navigation"
-            className="flex items-center gap-1 sm:gap-2 overflow-x-auto"
+            className="hidden md:flex items-center md:gap-1 lg:gap-2 shrink-0 flex-nowrap"
           >
             {NAV_ITEMS.map((item) => {
               const isActive = activeView === item.id;
@@ -289,7 +328,7 @@ export const Header: React.FC<HeaderProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectView(item.id)}
-                  className={`px-3 sm:px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`md:px-2.5 lg:px-4 py-2 text-xs lg:text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     isActive
                       ? 'bg-[#0F172A] text-white'
                       : 'text-slate-600 hover:text-[#0F172A] hover:bg-[#F8FAFC]'
@@ -300,18 +339,83 @@ export const Header: React.FC<HeaderProps> = ({
               );
             })}
 
-            <div className="h-5 w-px bg-slate-200 mx-1 sm:mx-2 shrink-0" aria-hidden="true" />
+            <div className="h-5 w-px bg-slate-200 mx-1 lg:mx-2 shrink-0" aria-hidden="true" />
 
             <button
               type="button"
               onClick={onSignOut}
               title="Sign out"
-              className="px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-medium text-slate-500 hover:text-[#0F172A] hover:bg-[#F8FAFC] rounded-md transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className="md:px-2.5 lg:px-3 py-2 text-xs lg:text-sm font-medium text-slate-500 hover:text-[#0F172A] hover:bg-[#F8FAFC] rounded-md transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Sign Out</span>
+              <span className="hidden lg:inline">Sign Out</span>
             </button>
           </nav>
+
+          {/* Mobile Right-Side Hamburger Toggle (< 768px) */}
+          <div ref={mobileMenuRef} className="md:hidden shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsMobileMenuOpen((prev) => !prev)}
+              aria-label={isMobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              aria-expanded={isMobileMenuOpen}
+              aria-controls="mobile-primary-nav"
+              className={`h-10 w-10 inline-flex items-center justify-center rounded-md border transition-colors cursor-pointer ${
+                isMobileMenuOpen
+                  ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                  : 'bg-white text-[#262626] border-slate-200 hover:bg-[#F8FAFC]'
+              }`}
+            >
+              {isMobileMenuOpen ? (
+                <X className="w-5 h-5" />
+              ) : (
+                <Menu className="w-5 h-5" />
+              )}
+            </button>
+
+            {isMobileMenuOpen && (
+              <nav
+                id="mobile-primary-nav"
+                aria-label="Mobile Primary Navigation"
+                className="absolute right-4 top-[68px] z-40 w-60 bg-white border border-slate-200 rounded-lg shadow-md p-1.5 space-y-1"
+              >
+                {NAV_ITEMS.map((item) => {
+                  const isActive = activeView === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectView(item.id);
+                        setIsMobileMenuOpen(false);
+                      }}
+                      className={`w-full min-h-[40px] px-3 py-2 text-left text-sm font-medium rounded-md transition-colors flex items-center justify-between cursor-pointer ${
+                        isActive
+                          ? 'bg-[#262626] text-white'
+                          : 'text-slate-700 hover:text-[#0F172A] hover:bg-[#F8FAFC]'
+                      }`}
+                    >
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+
+                <div className="my-1 border-t border-slate-200" aria-hidden="true" />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMobileMenuOpen(false);
+                    onSignOut();
+                  }}
+                  className="w-full min-h-[40px] px-3 py-2 text-left text-sm font-medium text-slate-600 hover:text-[#0F172A] hover:bg-[#F8FAFC] rounded-md transition-colors flex items-center gap-2 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>Sign Out</span>
+                </button>
+              </nav>
+            )}
+          </div>
         </div>
       </header>
 

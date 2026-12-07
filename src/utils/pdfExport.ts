@@ -808,6 +808,64 @@ function renderDocumentWithPreset(
   return doc;
 }
 
+function sanitizeFilenameSegment(value: string): string {
+  return value
+    .replace(/[<>:"/\\|?*]/g, ' ')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+|\.+$/g, '')
+    .trim();
+}
+
+function extractPackageKw(quote: Quotation): string {
+  const kwPattern = /(\d+(?:\.\d+)?)\s*k\s*w\b/i;
+  const candidates: string[] = [quote.documentTitle || ''];
+
+  const groups = getQuotationGroups(quote);
+  for (const group of groups) {
+    candidates.push(group.categoryName || '');
+    for (const item of group.items) {
+      candidates.push(item.name || '');
+      candidates.push(item.specs || '');
+    }
+  }
+  candidates.push(quote.notes || '');
+
+  for (const text of candidates) {
+    const match = text.match(kwPattern);
+    if (match && match[1]) {
+      return `${match[1]}kW`;
+    }
+  }
+  return '';
+}
+
+export function buildPdfFilename(quote: Quotation): string {
+  const packageKw = extractPackageKw(quote);
+  const location = sanitizeFilenameSegment(quote.deliveryAddress || '');
+  const clientName = sanitizeFilenameSegment(quote.customerName || '');
+
+  const rawName = [
+    packageKw,
+    'Solar Package',
+    packageKw,
+    location,
+    clientName,
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const cleaned = sanitizeFilenameSegment(rawName)
+    .replace(/\.+$/, '')
+    .slice(0, 180)
+    .trim();
+
+  const fallback =
+    sanitizeFilenameSegment(quote.quoteNumber || '') || 'quotation';
+  return `${cleaned || fallback}.pdf`;
+}
+
 export function downloadQuotationPdf(
   quote: Quotation,
   companyProfile: CompanyProfile = DEFAULT_COMPANY_PROFILE
@@ -839,10 +897,5 @@ export function downloadQuotationPdf(
 
   if (!finalDoc) return;
 
-  const safeFilename = (
-    quote.quoteNumber ||
-    quote.documentTitle ||
-    'quotation'
-  ).replace(/[^a-zA-Z0-9-_]/g, '_');
-  finalDoc.save(`${safeFilename}.pdf`);
+  finalDoc.save(buildPdfFilename(quote));
 }

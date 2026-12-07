@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { Package, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { Package, Pencil, Pin, Plus, Search, Trash2, X } from 'lucide-react';
 import { COMMON_UNITS } from '../data/defaults';
 import { MaterialItem } from '../types/quotation';
 import { createUid, formatCurrency } from '../utils/format';
 
 interface MaterialCatalogProps {
   materials: MaterialItem[];
+  pinnedMaterialIds: string[];
+  onTogglePinMaterial: (id: string) => void;
   onAddMaterial: (item: MaterialItem) => void;
   onUpdateMaterial: (item: MaterialItem) => void;
   onDeleteMaterial: (id: string) => void;
@@ -21,6 +23,8 @@ interface MaterialModalState {
 
 export const MaterialCatalog: React.FC<MaterialCatalogProps> = ({
   materials,
+  pinnedMaterialIds,
+  onTogglePinMaterial,
   onAddMaterial,
   onUpdateMaterial,
   onDeleteMaterial,
@@ -30,16 +34,25 @@ export const MaterialCatalog: React.FC<MaterialCatalogProps> = ({
   const [formError, setFormError] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<MaterialItem | null>(null);
 
+  const pinnedSet = useMemo(() => new Set(pinnedMaterialIds), [pinnedMaterialIds]);
+
   const filteredMaterials = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return materials;
-    return materials.filter(
-      (item) =>
-        item.name.toLowerCase().includes(q) ||
-        item.specs.toLowerCase().includes(q) ||
-        item.unit.toLowerCase().includes(q)
-    );
-  }, [materials, searchQuery]);
+    const list = q
+      ? materials.filter(
+          (item) =>
+            item.name.toLowerCase().includes(q) ||
+            item.specs.toLowerCase().includes(q) ||
+            item.unit.toLowerCase().includes(q)
+        )
+      : materials;
+
+    return [...list].sort((a, b) => {
+      const aPinned = pinnedSet.has(a.id) ? 0 : 1;
+      const bPinned = pinnedSet.has(b.id) ? 0 : 1;
+      return aPinned - bPinned;
+    });
+  }, [materials, pinnedSet, searchQuery]);
 
   const openAddModal = () => {
     setFormError('');
@@ -155,45 +168,64 @@ export const MaterialCatalog: React.FC<MaterialCatalogProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-sm">
-                {filteredMaterials.map((item) => (
-                  <tr
-                    key={item.id}
-                    className="hover:bg-[#F8FAFC] transition-colors"
-                  >
-                    <td className="py-3.5 pl-5 pr-3 font-medium text-[#0F172A]">
-                      {item.name}
-                    </td>
-                    <td className="py-3.5 px-3 text-slate-600">
-                      {item.specs || '—'}
-                    </td>
-                    <td className="py-3.5 px-3 text-slate-700">{item.unit}</td>
-                    <td className="py-3.5 px-3 text-right font-medium text-[#0F172A] tabular-nums whitespace-nowrap">
-                      {formatCurrency(item.unitPrice)}
-                    </td>
-                    <td className="py-3.5 pl-3 pr-5">
-                      <div className="flex items-center justify-end gap-1">
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(item)}
-                          title="Edit material"
-                          aria-label={`Edit ${item.name}`}
-                          className="h-8 w-8 inline-flex items-center justify-center text-slate-500 hover:text-[#0F172A] hover:bg-white border border-transparent hover:border-slate-200 rounded transition-colors cursor-pointer"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget(item)}
-                          title="Delete material"
-                          aria-label={`Delete ${item.name}`}
-                          className="h-8 w-8 inline-flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                {filteredMaterials.map((item) => {
+                  const isPinned = pinnedSet.has(item.id);
+                  return (
+                    <tr
+                      key={item.id}
+                      className={`transition-colors ${
+                        isPinned ? 'bg-[#F8FAFC]' : 'hover:bg-[#F8FAFC]'
+                      }`}
+                    >
+                      <td className="py-3.5 pl-5 pr-3 font-medium text-[#0F172A]">
+                        {item.name}
+                      </td>
+                      <td className="py-3.5 px-3 text-slate-600">
+                        {item.specs || '—'}
+                      </td>
+                      <td className="py-3.5 px-3 text-slate-700">{item.unit}</td>
+                      <td className="py-3.5 px-3 text-right font-medium text-[#0F172A] tabular-nums whitespace-nowrap">
+                        {formatCurrency(item.unitPrice)}
+                      </td>
+                      <td className="py-3.5 pl-3 pr-5">
+                        <div className="flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => onTogglePinMaterial(item.id)}
+                            aria-label={isPinned ? `Unpin ${item.name}` : `Pin ${item.name}`}
+                            aria-pressed={isPinned}
+                            title={isPinned ? 'Unpin' : 'Pin'}
+                            className={`h-8 w-8 inline-flex items-center justify-center border rounded transition-colors cursor-pointer ${
+                              isPinned
+                                ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                                : 'bg-white text-slate-400 border-slate-200 hover:text-[#0F172A] hover:border-slate-300'
+                            }`}
+                          >
+                            <Pin className={`w-3.5 h-3.5 ${isPinned ? 'fill-current' : 'rotate-45'}`} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(item)}
+                            title="Edit material"
+                            aria-label={`Edit ${item.name}`}
+                            className="h-8 w-8 inline-flex items-center justify-center text-slate-500 hover:text-[#0F172A] hover:bg-white border border-transparent hover:border-slate-200 rounded transition-colors cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(item)}
+                            title="Delete material"
+                            aria-label={`Delete ${item.name}`}
+                            className="h-8 w-8 inline-flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

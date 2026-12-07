@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Check,
   Download,
   Eye,
   EyeOff,
   FolderPlus,
+  Pin,
   Plus,
   RotateCcw,
   Save,
@@ -49,6 +50,7 @@ export interface QuotationFormState {
   deliveryAddress: string;
   groups: QuotationCategoryGroup[];
   labor: QuotationLaborRow;
+  subtotalOverride?: number | null;
   deliveryFee: number;
   discount: number;
   taxRate: number;
@@ -60,6 +62,8 @@ export interface QuotationFormState {
 interface QuotationBuilderProps {
   companyProfile: CompanyProfile;
   catalog: MaterialItem[];
+  pinnedMaterialIds: string[];
+  onTogglePinMaterial: (id: string) => void;
   customers: CustomerProfile[];
   customerQuoteCounts: Record<string, number>;
   formState: QuotationFormState;
@@ -122,6 +126,7 @@ export function createBlankFormState(nextQuoteNumber: string): QuotationFormStat
     deliveryAddress: '',
     groups: [createEmptyCategoryGroup()],
     labor: createDefaultLaborRow(),
+    subtotalOverride: null,
     deliveryFee: 0,
     discount: 0,
     taxRate: 0,
@@ -133,6 +138,8 @@ export function createBlankFormState(nextQuoteNumber: string): QuotationFormStat
 export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
   companyProfile,
   catalog,
+  pinnedMaterialIds,
+  onTogglePinMaterial,
   customers,
   customerQuoteCounts,
   formState,
@@ -145,6 +152,28 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
   const [validationError, setValidationError] = useState('');
   const [feedbackMessage, setFeedbackMessage] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [isEditingSubtotal, setIsEditingSubtotal] = useState(false);
+  const [subtotalDraft, setSubtotalDraft] = useState('');
+  const [isSummaryPinned, setIsSummaryPinned] = useState(false);
+  const [pinnedSectionIds, setPinnedSectionIds] = useState<string[]>([]);
+  const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
+
+  const registerSectionRef = (id: string) => (el: HTMLElement | null) => {
+    sectionRefs.current[id] = el;
+  };
+
+  const toggleSectionPin = (id: string) => {
+    setPinnedSectionIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const scrollToSection = (id: string) => {
+    const target = sectionRefs.current[id];
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  };
 
   const totals = useMemo(
     () =>
@@ -153,7 +182,8 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
         formState.labor,
         formState.deliveryFee,
         formState.discount,
-        formState.taxRate
+        formState.taxRate,
+        formState.subtotalOverride
       ),
     [
       formState.groups,
@@ -161,8 +191,14 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
       formState.deliveryFee,
       formState.discount,
       formState.taxRate,
+      formState.subtotalOverride,
     ]
   );
+
+  const isSubtotalOverridden =
+    formState.subtotalOverride !== null &&
+    formState.subtotalOverride !== undefined &&
+    Number.isFinite(formState.subtotalOverride);
 
   const totalLineCount = useMemo(
     () =>
@@ -259,6 +295,7 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
   const handleRemoveCategory = (groupId: string) => {
     setValidationError('');
     setFeedbackMessage('');
+    setPinnedSectionIds((prev) => prev.filter((id) => id !== `cat-${groupId}`));
     onChangeForm((prev) => {
       if (prev.groups.length <= 1) {
         return { ...prev, groups: [createEmptyCategoryGroup()] };
@@ -564,6 +601,51 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
         </div>
       )}
 
+      {pinnedSectionIds.length > 0 && (
+        <div className="sticky top-[68px] z-20 bg-white/95 backdrop-blur-sm border border-slate-200 rounded-lg px-3 py-2 flex flex-wrap items-center gap-2">
+          {pinnedSectionIds.map((sectionId) => {
+            let label = '';
+            if (sectionId === 'metadata') {
+              label = 'Customer Details';
+            } else if (sectionId === 'notes') {
+              label = 'Notes';
+            } else if (sectionId.startsWith('cat-')) {
+              const gId = sectionId.slice(4);
+              const idx = formState.groups.findIndex((g) => g.id === gId);
+              if (idx === -1) return null;
+              const name = formState.groups[idx].categoryName.trim() || 'Category';
+              label = `${idx + 1}. ${name}`;
+            }
+            if (!label) return null;
+
+            return (
+              <div
+                key={sectionId}
+                className="inline-flex items-center bg-[#F8FAFC] border border-slate-200 rounded-md overflow-hidden"
+              >
+                <button
+                  type="button"
+                  onClick={() => scrollToSection(sectionId)}
+                  className="h-7 px-2.5 text-xs font-medium text-[#0F172A] hover:bg-slate-100 transition-colors cursor-pointer"
+                >
+                  {label}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleSectionPin(sectionId)}
+                  aria-label={`Unpin ${label}`}
+                  aria-pressed={true}
+                  title="Unpin"
+                  className="h-7 w-7 inline-flex items-center justify-center bg-[#0F172A] text-white border-l border-[#0F172A] hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  <Pin className="w-3 h-3 fill-current" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       <div
         className={
           showPreview
@@ -574,14 +656,41 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
         {/* Main Builder Column */}
         <div className={showPreview ? 'xl:col-span-7 space-y-6' : 'space-y-6'}>
           {/* Quote Metadata & Customer Details Card */}
-          <section className="bg-[#F8FAFC] border border-slate-200 rounded-lg p-5 sm:p-6 space-y-6">
-            <div>
-              <h2 className="text-sm font-semibold text-[#0F172A]">
-                Quote Metadata &amp; Customer Details
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Configure the document banner title, reference number, issue date, and client details.
-              </p>
+          <section
+            ref={registerSectionRef('metadata')}
+            className="bg-[#F8FAFC] border border-slate-200 rounded-lg p-5 sm:p-6 space-y-6"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-[#0F172A]">
+                  Quote Metadata &amp; Customer Details
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Configure the document banner title, reference number, issue date, and client details.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => toggleSectionPin('metadata')}
+                aria-label={
+                  pinnedSectionIds.includes('metadata')
+                    ? 'Unpin Quote Metadata & Customer Details'
+                    : 'Pin Quote Metadata & Customer Details'
+                }
+                aria-pressed={pinnedSectionIds.includes('metadata')}
+                title={pinnedSectionIds.includes('metadata') ? 'Unpin' : 'Pin'}
+                className={`h-8 w-8 shrink-0 inline-flex items-center justify-center border rounded transition-colors cursor-pointer ${
+                  pinnedSectionIds.includes('metadata')
+                    ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                    : 'bg-white text-slate-400 border-slate-200 hover:text-[#0F172A] hover:border-slate-300'
+                }`}
+              >
+                <Pin
+                  className={`w-3.5 h-3.5 ${
+                    pinnedSectionIds.includes('metadata') ? 'fill-current' : 'rotate-45'
+                  }`}
+                />
+              </button>
             </div>
 
             <div className="space-y-4">
@@ -798,8 +907,15 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
             </div>
 
             <div className="divide-y divide-slate-200">
-              {formState.groups.map((group, groupIndex) => (
-                <div key={group.id} className="p-4 sm:p-5 space-y-3">
+              {formState.groups.map((group, groupIndex) => {
+                const catPinId = `cat-${group.id}`;
+                const isCatPinned = pinnedSectionIds.includes(catPinId);
+                return (
+                <div
+                  key={group.id}
+                  ref={registerSectionRef(catPinId)}
+                  className="p-4 sm:p-5 space-y-3"
+                >
                   {/* Category Header Bar */}
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#DBEAFE]/50 border border-slate-200 rounded-md px-3.5 py-2.5">
                     <div className="flex items-center gap-3 flex-1 min-w-0">
@@ -834,6 +950,24 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Add Sub-Item Row</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleSectionPin(catPinId)}
+                        aria-label={
+                          isCatPinned
+                            ? `Unpin category ${groupIndex + 1}`
+                            : `Pin category ${groupIndex + 1}`
+                        }
+                        aria-pressed={isCatPinned}
+                        title={isCatPinned ? 'Unpin' : 'Pin'}
+                        className={`h-8 w-8 inline-flex items-center justify-center border rounded transition-colors cursor-pointer ${
+                          isCatPinned
+                            ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                            : 'bg-white text-slate-400 border-slate-200 hover:text-[#0F172A] hover:border-slate-300'
+                        }`}
+                      >
+                        <Pin className={`w-3.5 h-3.5 ${isCatPinned ? 'fill-current' : 'rotate-45'}`} />
                       </button>
                       <button
                         type="button"
@@ -892,6 +1026,8 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
                                 <MaterialCombobox
                                   value={row.name}
                                   catalog={catalog}
+                                  pinnedMaterialIds={pinnedMaterialIds}
+                                  onTogglePinMaterial={onTogglePinMaterial}
                                   onChangeName={(newName) => {
                                     const matched = catalogNameSet.get(
                                       newName.trim().toLowerCase()
@@ -1134,7 +1270,8 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
                     </table>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
 
             <datalist id="common-material-units">
@@ -1288,13 +1425,42 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
 
           {/* Summary & Notes / Warranty Remarks Section */}
           <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            <div className="lg:col-span-7 bg-[#F8FAFC] border border-slate-200 rounded-lg p-5">
-              <label
-                htmlFor="quote-notes"
-                className="block text-sm font-semibold text-[#0F172A] mb-1"
-              >
-                Notes / Warranty Remarks
-              </label>
+            <div
+              ref={registerSectionRef('notes')}
+              className={`${
+                isSummaryPinned ? 'lg:col-span-12' : 'lg:col-span-7'
+              } bg-[#F8FAFC] border border-slate-200 rounded-lg p-5`}
+            >
+              <div className="flex items-start justify-between gap-3 mb-1">
+                <label
+                  htmlFor="quote-notes"
+                  className="block text-sm font-semibold text-[#0F172A]"
+                >
+                  Notes / Warranty Remarks
+                </label>
+                <button
+                  type="button"
+                  onClick={() => toggleSectionPin('notes')}
+                  aria-label={
+                    pinnedSectionIds.includes('notes')
+                      ? 'Unpin Notes / Warranty Remarks'
+                      : 'Pin Notes / Warranty Remarks'
+                  }
+                  aria-pressed={pinnedSectionIds.includes('notes')}
+                  title={pinnedSectionIds.includes('notes') ? 'Unpin' : 'Pin'}
+                  className={`h-7 w-7 shrink-0 inline-flex items-center justify-center border rounded transition-colors cursor-pointer ${
+                    pinnedSectionIds.includes('notes')
+                      ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                      : 'bg-white text-slate-400 border-slate-200 hover:text-[#0F172A] hover:border-slate-300'
+                  }`}
+                >
+                  <Pin
+                    className={`w-3.5 h-3.5 ${
+                      pinnedSectionIds.includes('notes') ? 'fill-current' : 'rotate-45'
+                    }`}
+                  />
+                </button>
+              </div>
               <p className="text-xs text-slate-500 mb-3">
                 Printed below the quotation table in the exported A4 PDF (optional).
               </p>
@@ -1308,15 +1474,98 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
               />
             </div>
 
-            <div className="lg:col-span-5 bg-[#F8FAFC] border border-slate-200 rounded-lg p-5 space-y-4">
-              <h2 className="text-sm font-semibold text-[#0F172A]">Quotation Summary</h2>
+            <div
+              className={
+                isSummaryPinned
+                  ? 'fixed bottom-4 right-4 sm:right-6 z-30 w-[calc(100vw-2rem)] sm:w-[400px] max-h-[82vh] overflow-y-auto bg-[#F8FAFC] border-2 border-[#0F172A] rounded-lg p-5 space-y-4'
+                  : 'lg:col-span-5 bg-[#F8FAFC] border border-slate-200 rounded-lg p-5 space-y-4'
+              }
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-[#0F172A]">Quotation Summary</h2>
+                <button
+                  type="button"
+                  onClick={() => setIsSummaryPinned((prev) => !prev)}
+                  aria-label={isSummaryPinned ? 'Unpin Quotation Summary' : 'Pin Quotation Summary'}
+                  aria-pressed={isSummaryPinned}
+                  title={isSummaryPinned ? 'Unpin' : 'Pin'}
+                  className={`h-7 w-7 shrink-0 inline-flex items-center justify-center border rounded transition-colors cursor-pointer ${
+                    isSummaryPinned
+                      ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                      : 'bg-white text-slate-400 border-slate-200 hover:text-[#0F172A] hover:border-slate-300'
+                  }`}
+                >
+                  <Pin
+                    className={`w-3.5 h-3.5 ${
+                      isSummaryPinned ? 'fill-current' : 'rotate-45'
+                    }`}
+                  />
+                </button>
+              </div>
 
               <div className="space-y-3 text-sm">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-600">Subtotal</span>
-                  <span className="font-medium text-[#0F172A] tabular-nums">
-                    {formatCurrency(totals.subtotal)}
-                  </span>
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-1.5">
+                    <label htmlFor="quote-subtotal" className="text-slate-600 whitespace-nowrap">
+                      Subtotal
+                    </label>
+                    {isSubtotalOverridden && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsEditingSubtotal(false);
+                          setSubtotalDraft('');
+                          updateField('subtotalOverride', null);
+                        }}
+                        title="Restore calculated subtotal"
+                        aria-label="Restore calculated subtotal"
+                        className="p-1 text-slate-400 hover:text-[#0F172A] rounded transition-colors cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="relative w-36">
+                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">
+                      ₱
+                    </span>
+                    <input
+                      id="quote-subtotal"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={
+                        isEditingSubtotal
+                          ? subtotalDraft
+                          : String(formState.subtotalOverride ?? totals.subtotal)
+                      }
+                      onFocus={() => {
+                        setIsEditingSubtotal(true);
+                        setSubtotalDraft(
+                          String(formState.subtotalOverride ?? totals.subtotal)
+                        );
+                      }}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setSubtotalDraft(raw);
+                        if (raw.trim() === '') {
+                          updateField('subtotalOverride', null);
+                          return;
+                        }
+                        const val = parseFloat(raw);
+                        if (!Number.isNaN(val)) {
+                          updateField('subtotalOverride', roundTwo(Math.max(0, val)));
+                        }
+                      }}
+                      onBlur={() => {
+                        setIsEditingSubtotal(false);
+                        if (subtotalDraft.trim() === '') {
+                          updateField('subtotalOverride', null);
+                        }
+                      }}
+                      className="w-full h-9 pl-6 pr-2.5 text-sm font-medium text-right bg-white border border-slate-200 rounded-md text-[#0F172A] tabular-nums focus:outline-none focus:border-[#0F172A] focus:ring-2 focus:ring-slate-900/10"
+                    />
+                  </div>
                 </div>
 
                 <div className="flex items-center justify-between gap-4">

@@ -157,15 +157,16 @@ export function calculateGroupedQuoteTotals(
   labor: QuotationLaborRow | undefined,
   deliveryFee: number,
   discount: number,
-  taxRate: number
+  taxRate: number,
+  subtotalOverride?: number | null
 ): { subtotal: number; taxAmount: number; grandTotal: number } {
-  let subtotal = 0;
+  let computedSubtotal = 0;
 
   for (const group of groups) {
     for (const item of group.items) {
       const effective = getEffectiveLineAmount(item);
       if (effective !== null) {
-        subtotal += effective;
+        computedSubtotal += effective;
       }
     }
   }
@@ -173,9 +174,17 @@ export function calculateGroupedQuoteTotals(
   if (labor?.enabled) {
     const laborEffective = getEffectiveLineAmount(labor);
     if (laborEffective !== null) {
-      subtotal += laborEffective;
+      computedSubtotal += laborEffective;
     }
   }
+
+  const hasOverride =
+    subtotalOverride !== null &&
+    subtotalOverride !== undefined &&
+    Number.isFinite(subtotalOverride);
+  const subtotal = hasOverride
+    ? roundTwo(Math.max(0, subtotalOverride))
+    : roundTwo(computedSubtotal);
 
   const safeDelivery = Number.isFinite(deliveryFee) ? Math.max(0, deliveryFee) : 0;
   const safeDiscount = Number.isFinite(discount) ? Math.max(0, discount) : 0;

@@ -39,6 +39,7 @@ import {
   QuotationStatus,
 } from './types/quotation';
 import {
+  calculateGroupedQuoteTotals,
   createUid,
   generateNextQuoteNumber,
   getQuotationGroups,
@@ -52,6 +53,22 @@ function getReadableError(err: unknown, fallback: string): string {
     if (msg) return msg;
   }
   return fallback;
+}
+
+const PINNED_MATERIALS_KEY = 'mqg_pinned_materials_v1';
+
+function readStoredPinnedIds(key: string): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((id): id is string => typeof id === 'string')
+      : [];
+  } catch {
+    return [];
+  }
 }
 
 export default function App() {
@@ -68,6 +85,9 @@ export default function App() {
   const [catalog, setCatalog] = useState<MaterialItem[]>([]);
   const [customers, setCustomers] = useState<CustomerProfile[]>([]);
   const [quotations, setQuotations] = useState<Quotation[]>([]);
+  const [pinnedMaterialIds, setPinnedMaterialIds] = useState<string[]>(() =>
+    readStoredPinnedIds(PINNED_MATERIALS_KEY)
+  );
 
   const [formState, setFormState] = useState<QuotationFormState>(() =>
     createBlankFormState(generateNextQuoteNumber([]))
@@ -329,6 +349,16 @@ export default function App() {
         return [savedQuote, ...prev];
       });
 
+      const savedAutoTotals = calculateGroupedQuoteTotals(
+        savedQuote.groups,
+        savedQuote.labor,
+        savedQuote.deliveryFee,
+        savedQuote.discount,
+        savedQuote.taxRate
+      );
+      const savedHasSubtotalOverride =
+        Math.abs(savedQuote.subtotal - savedAutoTotals.subtotal) > 0.009;
+
       setFormState({
         id: savedQuote.id,
         quoteNumber: savedQuote.quoteNumber,
@@ -348,6 +378,7 @@ export default function App() {
         labor: savedQuote.labor
           ? { ...savedQuote.labor }
           : createDefaultLaborRow(),
+        subtotalOverride: savedHasSubtotalOverride ? savedQuote.subtotal : null,
         deliveryFee: savedQuote.deliveryFee,
         discount: savedQuote.discount,
         taxRate: savedQuote.taxRate,
@@ -464,6 +495,15 @@ export default function App() {
 
   const handleOpenQuotation = (quote: Quotation) => {
     const groups = getQuotationGroups(quote);
+    const autoTotals = calculateGroupedQuoteTotals(
+      groups,
+      quote.labor,
+      quote.deliveryFee,
+      quote.discount,
+      quote.taxRate
+    );
+    const hasSubtotalOverride =
+      Math.abs(quote.subtotal - autoTotals.subtotal) > 0.009;
     setFormState({
       id: quote.id,
       quoteNumber: quote.quoteNumber,
@@ -500,6 +540,7 @@ export default function App() {
                 : null,
           }
         : createDefaultLaborRow(),
+      subtotalOverride: hasSubtotalOverride ? quote.subtotal : null,
       deliveryFee: quote.deliveryFee,
       discount: quote.discount,
       taxRate: quote.taxRate,
@@ -528,6 +569,15 @@ export default function App() {
   const handleDuplicateQuotation = (quote: Quotation) => {
     const today = getTodayIsoDate();
     const groups = getQuotationGroups(quote);
+    const autoTotals = calculateGroupedQuoteTotals(
+      groups,
+      quote.labor,
+      quote.deliveryFee,
+      quote.discount,
+      quote.taxRate
+    );
+    const hasSubtotalOverride =
+      Math.abs(quote.subtotal - autoTotals.subtotal) > 0.009;
     setFormState({
       quoteNumber: generateNextQuoteNumber(quotations),
       documentTitle: quote.documentTitle || '',
@@ -567,6 +617,7 @@ export default function App() {
                 : null,
           }
         : createDefaultLaborRow(),
+      subtotalOverride: hasSubtotalOverride ? quote.subtotal : null,
       deliveryFee: quote.deliveryFee,
       discount: quote.discount,
       taxRate: quote.taxRate,
@@ -653,6 +704,16 @@ export default function App() {
   const handleDeleteMaterial = async (id: string) => {
     const previousCatalog = catalog;
     setCatalog((prev) => prev.filter((item) => item.id !== id));
+    setPinnedMaterialIds((prev) => {
+      if (!prev.includes(id)) return prev;
+      const next = prev.filter((pid) => pid !== id);
+      try {
+        window.localStorage.setItem(PINNED_MATERIALS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage failure
+      }
+      return next;
+    });
     setDbError('');
     try {
       await deleteMaterial(id);
@@ -660,6 +721,20 @@ export default function App() {
       setCatalog(previousCatalog);
       setDbError(getReadableError(err, 'Failed to delete material.'));
     }
+  };
+
+  const handleTogglePinMaterial = (materialId: string) => {
+    setPinnedMaterialIds((prev) => {
+      const next = prev.includes(materialId)
+        ? prev.filter((id) => id !== materialId)
+        : [materialId, ...prev];
+      try {
+        window.localStorage.setItem(PINNED_MATERIALS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage failure
+      }
+      return next;
+    });
   };
 
   if (isCheckingAuth) {
@@ -715,6 +790,8 @@ export default function App() {
               <QuotationBuilder
                 companyProfile={companyProfile}
                 catalog={catalog}
+                pinnedMaterialIds={pinnedMaterialIds}
+                onTogglePinMaterial={handleTogglePinMaterial}
                 customers={customers}
                 customerQuoteCounts={customerQuoteCounts}
                 formState={formState}
@@ -765,6 +842,8 @@ export default function App() {
             {activeView === 'catalog' && (
               <MaterialCatalog
                 materials={catalog}
+                pinnedMaterialIds={pinnedMaterialIds}
+                onTogglePinMaterial={handleTogglePinMaterial}
                 onAddMaterial={(item) => void handleAddMaterial(item)}
                 onUpdateMaterial={(item) => void handleUpdateMaterial(item)}
                 onDeleteMaterial={(id) => void handleDeleteMaterial(id)}
