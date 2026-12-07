@@ -11,30 +11,55 @@ import {
   QuotationStatus,
 } from '../types/quotation';
 
-const LOGO_CACHE_KEY = 'quotation_portal_company_logo_v1';
+const LEGACY_LOGO_CACHE_KEY = 'quotation_portal_company_logo_v1';
+const LOGO_CACHE_PREFIX = 'quotation_portal_company_logo_v2:';
+const LEGACY_PINNED_MATERIALS_KEY = 'mqg_pinned_materials_v1';
+const PINNED_MATERIALS_PREFIX = 'mqg_pinned_materials_v2:';
 
-function loadCachedLogo(): string {
+export function getPinnedMaterialsStorageKey(userId: string): string {
+  return `${PINNED_MATERIALS_PREFIX}${userId}`;
+}
+
+function getLogoStorageKey(userId: string): string {
+  return `${LOGO_CACHE_PREFIX}${userId}`;
+}
+
+function loadCachedLogo(userId: string): string {
   try {
-    return localStorage.getItem(LOGO_CACHE_KEY) || '';
+    return localStorage.getItem(getLogoStorageKey(userId)) || '';
   } catch {
     return '';
   }
 }
 
-function saveCachedLogo(logoUrl: string): void {
+function saveCachedLogo(userId: string, logoUrl: string): void {
   try {
+    const key = getLogoStorageKey(userId);
     if (logoUrl) {
-      localStorage.setItem(LOGO_CACHE_KEY, logoUrl);
+      localStorage.setItem(key, logoUrl);
     } else {
-      localStorage.removeItem(LOGO_CACHE_KEY);
+      localStorage.removeItem(key);
     }
   } catch {
     // Ignore storage quota errors
   }
 }
 
+export function clearAccountLocalCaches(userId?: string): void {
+  try {
+    localStorage.removeItem(LEGACY_LOGO_CACHE_KEY);
+    localStorage.removeItem(LEGACY_PINNED_MATERIALS_KEY);
+    if (userId) {
+      localStorage.removeItem(getLogoStorageKey(userId));
+      localStorage.removeItem(getPinnedMaterialsStorageKey(userId));
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 interface CompanySettingsRow {
-  id: number;
+  user_id: string;
   name: string;
   logo_url?: string | null;
   address: string;
@@ -49,6 +74,7 @@ interface CompanySettingsRow {
 
 interface CustomerRow {
   id: string;
+  user_id: string;
   name: string;
   email: string;
   phone: string;
@@ -60,6 +86,7 @@ interface CustomerRow {
 
 interface MaterialRow {
   id: string;
+  user_id: string;
   name: string;
   specs: string;
   unit: string;
@@ -69,6 +96,7 @@ interface MaterialRow {
 
 interface QuotationRow {
   id: string;
+  user_id: string;
   quote_number: string;
   document_title: string;
   issue_date: string;
@@ -100,6 +128,19 @@ function requireClient() {
   return supabase;
 }
 
+async function requireAuthenticatedUserId(): Promise<string> {
+  const client = requireClient();
+  const {
+    data: { session },
+    error,
+  } = await client.auth.getSession();
+
+  if (error || !session?.user?.id) {
+    throw new Error('Your session has expired. Please sign in again.');
+  }
+  return session.user.id;
+}
+
 function toNumeric(value: number | string | null | undefined): number {
   if (typeof value === 'number') {
     return Number.isFinite(value) ? value : 0;
@@ -111,11 +152,11 @@ function toNumeric(value: number | string | null | undefined): number {
   return 0;
 }
 
-function mapCompanyRow(row: CompanySettingsRow): CompanyProfile {
+function mapCompanyRow(row: CompanySettingsRow, userId: string): CompanyProfile {
   const hasColumn = typeof row.logo_url === 'string';
-  const resolvedLogo = hasColumn ? row.logo_url || '' : loadCachedLogo();
-  if (hasColumn && row.logo_url) {
-    saveCachedLogo(row.logo_url);
+  const resolvedLogo = hasColumn ? row.logo_url || '' : loadCachedLogo(userId);
+  if (hasColumn) {
+    saveCachedLogo(userId, row.logo_url || '');
   }
   return {
     name: row.name || DEFAULT_COMPANY_PROFILE.name,
@@ -187,47 +228,78 @@ function mapQuotationRow(row: QuotationRow): Quotation {
   };
 }
 
-export async function fetchAllAppData(): Promise<{
+function formatSupabaseError(err: unknown): Error {
+  const msg =
+    err && typeof err === 'object' && 'message' in err
+      ? String((err as { message?: unknown }).message || '')
+      : '';
+  const code =
+    err && typeof err === 'object' && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  if (
+    code === '42703' ||
+    /column\s+[\w.]*user_id\s+does\s+not\s+exist/i.test(msg) ||
+    /relation\s+["']?public\.quotation_items["']?\s+does\s+not\s+exist/i.test(msg)
+  ) {
+    return new Error(
+      'Database update required: run the non-destructive supabase/schema.sql script in your Supabase SQL Editor to add user_id columns and RLS policies without erasing existing data.'
+    );
+  }
+  return err instanceof Error ? err : new Error(msg || 'Database request failed.');
+}
+
+export async function fetchAllAppData(expectedUserId?: string): Promise<{
+  userId: string;
   companyProfile: CompanyProfile;
   customers: CustomerProfile[];
   materials: MaterialItem[];
   quotations: Quotation[];
 }> {
   const client = requireClient();
+  const userId = await requireAuthenticatedUserId();
+
+  if (expectedUserId && expectedUserId !== userId) {
+    throw new Error('Active account changed before data fetch completed.');
+  }
 
   const [settingsRes, customersRes, materialsRes, quotationsRes] = await Promise.all([
     client
       .from('company_settings')
       .select('*')
-      .eq('id', 1)
+      .eq('user_id', userId)
       .maybeSingle<CompanySettingsRow>(),
     client
       .from('customers')
       .select('*')
+      .eq('user_id', userId)
       .order('updated_at', { ascending: false })
       .returns<CustomerRow[]>(),
     client
       .from('materials')
       .select('*')
+      .eq('user_id', userId)
       .order('updated_at', { ascending: false })
       .returns<MaterialRow[]>(),
     client
       .from('quotations')
       .select('*')
+      .eq('user_id', userId)
       .order('updated_at', { ascending: false })
       .returns<QuotationRow[]>(),
   ]);
 
-  if (settingsRes.error) throw settingsRes.error;
-  if (customersRes.error) throw customersRes.error;
-  if (materialsRes.error) throw materialsRes.error;
-  if (quotationsRes.error) throw quotationsRes.error;
+  if (settingsRes.error) throw formatSupabaseError(settingsRes.error);
+  if (customersRes.error) throw formatSupabaseError(customersRes.error);
+  if (materialsRes.error) throw formatSupabaseError(materialsRes.error);
+  if (quotationsRes.error) throw formatSupabaseError(quotationsRes.error);
 
   const companyProfile = settingsRes.data
-    ? mapCompanyRow(settingsRes.data)
-    : { ...DEFAULT_COMPANY_PROFILE, logoUrl: loadCachedLogo() };
+    ? mapCompanyRow(settingsRes.data, userId)
+    : { ...DEFAULT_COMPANY_PROFILE, logoUrl: '' };
 
   return {
+    userId,
     companyProfile,
     customers: (customersRes.data || []).map(mapCustomerRow),
     materials: (materialsRes.data || []).map(mapMaterialRow),
@@ -239,11 +311,12 @@ export async function saveCompanySettings(
   profile: CompanyProfile
 ): Promise<CompanyProfile> {
   const client = requireClient();
+  const userId = await requireAuthenticatedUserId();
   const normalizedLogo = profile.logoUrl?.trim() || '';
-  saveCachedLogo(normalizedLogo);
+  saveCachedLogo(userId, normalizedLogo);
 
   const basePayload = {
-    id: 1,
+    user_id: userId,
     name: profile.name,
     address: profile.address,
     phone: profile.phone,
@@ -262,7 +335,7 @@ export async function saveCompanySettings(
         ...basePayload,
         logo_url: normalizedLogo,
       },
-      { onConflict: 'id' }
+      { onConflict: 'user_id' }
     )
     .select('*')
     .single<CompanySettingsRow>();
@@ -272,30 +345,32 @@ export async function saveCompanySettings(
     if (msg.includes('logo_url')) {
       const fallback = await client
         .from('company_settings')
-        .upsert(basePayload, { onConflict: 'id' })
+        .upsert(basePayload, { onConflict: 'user_id' })
         .select('*')
         .single<CompanySettingsRow>();
       if (fallback.error) throw fallback.error;
       return {
-        ...mapCompanyRow(fallback.data),
+        ...mapCompanyRow(fallback.data, userId),
         logoUrl: normalizedLogo,
       };
     }
     throw error;
   }
 
-  return mapCompanyRow(data);
+  return mapCompanyRow(data, userId);
 }
 
 export async function upsertCustomer(
   customer: CustomerProfile
 ): Promise<CustomerProfile> {
   const client = requireClient();
+  const userId = await requireAuthenticatedUserId();
   const { data, error } = await client
     .from('customers')
     .upsert(
       {
         id: customer.id,
+        user_id: userId,
         name: customer.name,
         email: customer.email,
         phone: customer.phone,
@@ -315,11 +390,13 @@ export async function upsertCustomer(
 
 export async function createMaterial(item: MaterialItem): Promise<MaterialItem> {
   const client = requireClient();
+  const userId = await requireAuthenticatedUserId();
   const { data, error } = await client
     .from('materials')
     .upsert(
       {
         id: item.id,
+        user_id: userId,
         name: item.name,
         specs: item.specs,
         unit: item.unit,
@@ -337,6 +414,7 @@ export async function createMaterial(item: MaterialItem): Promise<MaterialItem> 
 
 export async function updateMaterial(item: MaterialItem): Promise<MaterialItem> {
   const client = requireClient();
+  const userId = await requireAuthenticatedUserId();
   const { data, error } = await client
     .from('materials')
     .update({
@@ -347,6 +425,7 @@ export async function updateMaterial(item: MaterialItem): Promise<MaterialItem> 
       updated_at: item.updatedAt,
     })
     .eq('id', item.id)
+    .eq('user_id', userId)
     .select('*')
     .single<MaterialRow>();
 
@@ -356,17 +435,24 @@ export async function updateMaterial(item: MaterialItem): Promise<MaterialItem> 
 
 export async function deleteMaterial(id: string): Promise<void> {
   const client = requireClient();
-  const { error } = await client.from('materials').delete().eq('id', id);
+  const userId = await requireAuthenticatedUserId();
+  const { error } = await client
+    .from('materials')
+    .delete()
+    .eq('id', id)
+    .eq('user_id', userId);
   if (error) throw error;
 }
 
 export async function upsertQuotation(quote: Quotation): Promise<Quotation> {
   const client = requireClient();
+  const userId = await requireAuthenticatedUserId();
   const { data, error } = await client
     .from('quotations')
     .upsert(
       {
         id: quote.id,
+        user_id: userId,
         quote_number: quote.quoteNumber,
         document_title: quote.documentTitle,
         issue_date: quote.issueDate,
@@ -387,6 +473,7 @@ export async function upsertQuotation(quote: Quotation): Promise<Quotation> {
         subtotal: quote.subtotal,
         tax_amount: quote.taxAmount,
         grand_total: quote.grandTotal,
+        created_by: userId,
         created_at: quote.createdAt,
         updated_at: quote.updatedAt,
       },
@@ -396,6 +483,40 @@ export async function upsertQuotation(quote: Quotation): Promise<Quotation> {
     .single<QuotationRow>();
 
   if (error) throw error;
+
+  // Sync normalized child rows under quotation_items (RLS enforced by user_id and parent quotation_id)
+  const { error: clearItemsError } = await client
+    .from('quotation_items')
+    .delete()
+    .eq('quotation_id', quote.id)
+    .eq('user_id', userId);
+  if (clearItemsError) throw clearItemsError;
+
+  const itemRows = quote.groups.flatMap((group, groupIndex) =>
+    group.items.map((item, itemIndex) => ({
+      id: `${quote.id}:${item.id || `${groupIndex}-${itemIndex}`}`,
+      user_id: userId,
+      quotation_id: quote.id,
+      group_id: group.id,
+      category_name: group.categoryName || 'General',
+      catalog_id: item.catalogId || null,
+      name: item.name,
+      specs: item.specs || '',
+      unit: item.unit || 'pcs',
+      quantity: item.quantity ?? null,
+      unit_price: item.unitPrice ?? null,
+      amount: item.amount ?? null,
+      sort_order: groupIndex * 1000 + itemIndex,
+    }))
+  );
+
+  if (itemRows.length > 0) {
+    const { error: insertItemsError } = await client
+      .from('quotation_items')
+      .insert(itemRows);
+    if (insertItemsError) throw insertItemsError;
+  }
+
   return mapQuotationRow(data);
 }
 
@@ -405,10 +526,12 @@ export async function updateQuotationStatus(
   updatedAt: string
 ): Promise<void> {
   const client = requireClient();
+  const userId = await requireAuthenticatedUserId();
   const { error } = await client
     .from('quotations')
     .update({ status, updated_at: updatedAt })
-    .eq('id', id);
+    .eq('id', id)
+    .eq('user_id', userId);
 
   if (error) throw error;
 }
@@ -419,16 +542,23 @@ export async function updateQuotationCustomerAssignment(
   updatedAt: string
 ): Promise<void> {
   const client = requireClient();
+  const userId = await requireAuthenticatedUserId();
   const { error } = await client
     .from('quotations')
     .update({ customer_id: customerId, updated_at: updatedAt })
-    .eq('id', id);
+    .eq('id', id)
+    .eq('user_id', userId);
 
   if (error) throw error;
 }
 
 export async function deleteQuotation(id: string): Promise<void> {
   const client = requireClient();
-  const { error } = await client.from('quotations').delete().eq('id', id);
+  const userId = await requireAuthenticatedUserId();
+  const { error } = await client
+    .from('quotations')
+    .delete()
+    .eq('id', id)
+    .eq('user_id', userId);
   if (error) throw error;
 }

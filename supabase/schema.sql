@@ -1,9 +1,13 @@
--- Material Quotation Generator — External Supabase Schema & RLS Setup
--- Run this script once in your Supabase Dashboard -> SQL Editor.
+-- Material Quotation Generator — Non-Destructive Supabase Schema & RLS Setup
+-- Safe to run on both fresh databases and existing production databases.
+-- Never uses DROP TABLE, DROP SCHEMA, TRUNCATE, or DELETE.
+--
+-- IMPORTANT: Export / back up your existing Supabase tables before running SQL migrations
+-- in the Supabase Dashboard -> SQL Editor (run using the default postgres role).
 
--- 1. Company & PDF Header Settings (singleton row id = 1)
+-- 1. Company & PDF Header Settings (isolated per authenticated user)
 create table if not exists public.company_settings (
-  id integer primary key default 1 check (id = 1),
+  user_id uuid primary key default auth.uid() references auth.users(id) on delete cascade,
   name text not null default 'Company Name',
   logo_url text not null default '',
   address text not null default '',
@@ -17,11 +21,21 @@ create table if not exists public.company_settings (
 );
 
 alter table public.company_settings
-  add column if not exists logo_url text not null default '';
+  add column if not exists logo_url text not null default '',
+  add column if not exists address text not null default '',
+  add column if not exists phone text not null default '',
+  add column if not exists email text not null default '',
+  add column if not exists website text not null default '',
+  add column if not exists tax_id text not null default '',
+  add column if not exists prepared_by_name text not null default 'Admin Staff',
+  add column if not exists prepared_by_title text not null default 'Sales Engineer',
+  add column if not exists updated_at timestamptz not null default now(),
+  add column if not exists user_id uuid references auth.users(id) on delete cascade;
 
--- 2. Saved Customers Directory
+-- 2. Saved Customers Directory (strictly owned by user_id)
 create table if not exists public.customers (
   id text primary key,
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   name text not null,
   email text not null default '',
   phone text not null default '',
@@ -31,9 +45,13 @@ create table if not exists public.customers (
   updated_at timestamptz not null default now()
 );
 
--- 3. Material Catalog
+alter table public.customers
+  add column if not exists user_id uuid references auth.users(id) on delete cascade;
+
+-- 3. Material Catalog (strictly owned by user_id)
 create table if not exists public.materials (
   id text primary key,
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   name text not null,
   specs text not null default '',
   unit text not null default 'pcs',
@@ -41,9 +59,13 @@ create table if not exists public.materials (
   updated_at timestamptz not null default now()
 );
 
--- 4. Quotations (full snapshot of customer details, grouped categories/items, labor, notes & totals)
+alter table public.materials
+  add column if not exists user_id uuid references auth.users(id) on delete cascade;
+
+-- 4. Quotations (strictly owned by user_id)
 create table if not exists public.quotations (
   id text primary key,
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   quote_number text not null,
   document_title text not null default '',
   issue_date text not null,
@@ -69,84 +91,354 @@ create table if not exists public.quotations (
   updated_at timestamptz not null default now()
 );
 
--- Indexes for common sorting and lookups
-create index if not exists idx_quotations_updated_at on public.quotations (updated_at desc);
-create index if not exists idx_quotations_customer_id on public.quotations (customer_id);
-create index if not exists idx_customers_updated_at on public.customers (updated_at desc);
-create index if not exists idx_materials_updated_at on public.materials (updated_at desc);
+alter table public.quotations
+  add column if not exists document_title text not null default '',
+  add column if not exists created_by uuid default auth.uid(),
+  add column if not exists user_id uuid references auth.users(id) on delete cascade;
 
--- Enable Row Level Security (RLS) on all tables
+-- 5. Quotation Line Items (owned by user_id and parent quotation_id)
+create table if not exists public.quotation_items (
+  id text primary key,
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  quotation_id text not null references public.quotations(id) on delete cascade,
+  group_id text not null default '',
+  category_name text not null default 'General',
+  catalog_id text,
+  name text not null,
+  specs text not null default '',
+  unit text not null default 'pcs',
+  quantity numeric(12, 2),
+  unit_price numeric(12, 2),
+  amount numeric(12, 2),
+  sort_order integer not null default 0,
+  created_at timestamptz not null default now()
+);
+
+alter table public.quotation_items
+  add column if not exists user_id uuid references auth.users(id) on delete cascade;
+
+-- 6. Safe Non-Destructive Backfill for Existing Rows
+-- Optional: set target_admin_id below to a specific admin UUID if multiple auth users exist.
+do $$
+declare
+  target_admin_id uuid := null;
+  fallback_user_id uuid;
+begin
+  if target_admin_id is not null then
+    fallback_user_id := target_admin_id;
+  else
+    select id into fallback_user_id
+    from auth.users
+    order by created_at asc
+    limit 1;
+  end if;
+
+  -- Preserve original quotation creator when created_by is already recorded
+  update public.quotations
+  set user_id = created_by
+  where user_id is null
+    and created_by is not null;
+
+  -- Backfill any remaining unowned rows without deleting any existing records
+  if fallback_user_id is not null then
+    update public.company_settings set user_id = fallback_user_id where user_id is null;
+    update public.customers set user_id = fallback_user_id where user_id is null;
+    update public.materials set user_id = fallback_user_id where user_id is null;
+    update public.quotations set user_id = fallback_user_id where user_id is null;
+  end if;
+
+  -- Backfill quotation_items.user_id from parent quotation (or fallback admin)
+  update public.quotation_items qi
+  set user_id = q.user_id
+  from public.quotations q
+  where qi.quotation_id = q.id
+    and qi.user_id is null
+    and q.user_id is not null;
+
+  if fallback_user_id is not null then
+    update public.quotation_items set user_id = fallback_user_id where user_id is null;
+  end if;
+
+  -- Migrate legacy singleton company_settings constraints safely to user_id without deleting data
+  if exists (
+    select 1
+    from pg_constraint c
+    join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any(c.conkey)
+    where c.conrelid = 'public.company_settings'::regclass
+      and c.contype in ('p', 'c')
+      and a.attname = 'id'
+  ) then
+    declare
+      con_rec record;
+    begin
+      for con_rec in
+        select c.conname
+        from pg_constraint c
+        join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any(c.conkey)
+        where c.conrelid = 'public.company_settings'::regclass
+          and c.contype in ('p', 'c')
+          and a.attname = 'id'
+      loop
+        execute format('alter table public.company_settings drop constraint if exists %I', con_rec.conname);
+      end loop;
+    end;
+
+    alter table public.company_settings alter column id drop not null;
+  end if;
+
+  if not exists (select 1 from public.company_settings where user_id is null)
+     and not exists (
+       select 1 from pg_constraint
+       where conrelid = 'public.company_settings'::regclass and contype = 'p'
+     ) then
+    alter table public.company_settings alter column user_id set not null;
+    alter table public.company_settings add primary key (user_id);
+  end if;
+
+  -- Enforce NOT NULL and default auth.uid() once all existing rows are populated
+  if not exists (select 1 from public.company_settings where user_id is null) then
+    alter table public.company_settings alter column user_id set not null;
+  end if;
+  alter table public.company_settings alter column user_id set default auth.uid();
+
+  if not exists (select 1 from public.customers where user_id is null) then
+    alter table public.customers alter column user_id set not null;
+  end if;
+  alter table public.customers alter column user_id set default auth.uid();
+
+  if not exists (select 1 from public.materials where user_id is null) then
+    alter table public.materials alter column user_id set not null;
+  end if;
+  alter table public.materials alter column user_id set default auth.uid();
+
+  if not exists (select 1 from public.quotations where user_id is null) then
+    alter table public.quotations alter column user_id set not null;
+  end if;
+  alter table public.quotations alter column user_id set default auth.uid();
+
+  if not exists (select 1 from public.quotation_items where user_id is null) then
+    alter table public.quotation_items alter column user_id set not null;
+  end if;
+  alter table public.quotation_items alter column user_id set default auth.uid();
+end $$;
+
+-- 7. Indexes for per-account sorting, upsert conflict target, and lookups
+create unique index if not exists idx_company_settings_user_id on public.company_settings (user_id);
+create index if not exists idx_customers_user_updated on public.customers (user_id, updated_at desc);
+create index if not exists idx_materials_user_updated on public.materials (user_id, updated_at desc);
+create index if not exists idx_quotations_user_updated on public.quotations (user_id, updated_at desc);
+create index if not exists idx_quotations_customer_id on public.quotations (customer_id);
+create index if not exists idx_quotation_items_quotation_id on public.quotation_items (quotation_id);
+create index if not exists idx_quotation_items_user_id on public.quotation_items (user_id);
+
+-- 8. Enable Row Level Security (RLS) on every table
 alter table public.company_settings enable row level security;
 alter table public.customers enable row level security;
 alter table public.materials enable row level security;
 alter table public.quotations enable row level security;
+alter table public.quotation_items enable row level security;
 
--- Authenticated admin staff policies (rejects anonymous/public access)
+-- Drop legacy permissive policies safely if present
 drop policy if exists "Authenticated staff access company_settings" on public.company_settings;
-create policy "Authenticated staff access company_settings"
-  on public.company_settings
-  for all
-  to authenticated
-  using (true)
-  with check (true);
-
 drop policy if exists "Authenticated staff access customers" on public.customers;
-create policy "Authenticated staff access customers"
-  on public.customers
-  for all
-  to authenticated
-  using (true)
-  with check (true);
-
 drop policy if exists "Authenticated staff access materials" on public.materials;
-create policy "Authenticated staff access materials"
-  on public.materials
-  for all
-  to authenticated
-  using (true)
-  with check (true);
-
 drop policy if exists "Authenticated staff access quotations" on public.quotations;
-create policy "Authenticated staff access quotations"
-  on public.quotations
-  for all
-  to authenticated
-  using (true)
-  with check (true);
 
--- Explicit privileges for authenticated role
+-- company_settings RLS policies (auth.uid() = user_id)
+drop policy if exists "company_settings_select_own" on public.company_settings;
+create policy "company_settings_select_own"
+  on public.company_settings for select
+  to authenticated
+  using (auth.uid() = user_id);
+
+drop policy if exists "company_settings_insert_own" on public.company_settings;
+create policy "company_settings_insert_own"
+  on public.company_settings for insert
+  to authenticated
+  with check (auth.uid() = user_id);
+
+drop policy if exists "company_settings_update_own" on public.company_settings;
+create policy "company_settings_update_own"
+  on public.company_settings for update
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+drop policy if exists "company_settings_delete_own" on public.company_settings;
+create policy "company_settings_delete_own"
+  on public.company_settings for delete
+  to authenticated
+  using (auth.uid() = user_id);
+
+-- customers RLS policies (auth.uid() = user_id)
+drop policy if exists "customers_select_own" on public.customers;
+create policy "customers_select_own"
+  on public.customers for select
+  to authenticated
+  using (auth.uid() = user_id);
+
+drop policy if exists "customers_insert_own" on public.customers;
+create policy "customers_insert_own"
+  on public.customers for insert
+  to authenticated
+  with check (auth.uid() = user_id);
+
+drop policy if exists "customers_update_own" on public.customers;
+create policy "customers_update_own"
+  on public.customers for update
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+drop policy if exists "customers_delete_own" on public.customers;
+create policy "customers_delete_own"
+  on public.customers for delete
+  to authenticated
+  using (auth.uid() = user_id);
+
+-- materials RLS policies (auth.uid() = user_id)
+drop policy if exists "materials_select_own" on public.materials;
+create policy "materials_select_own"
+  on public.materials for select
+  to authenticated
+  using (auth.uid() = user_id);
+
+drop policy if exists "materials_insert_own" on public.materials;
+create policy "materials_insert_own"
+  on public.materials for insert
+  to authenticated
+  with check (auth.uid() = user_id);
+
+drop policy if exists "materials_update_own" on public.materials;
+create policy "materials_update_own"
+  on public.materials for update
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+drop policy if exists "materials_delete_own" on public.materials;
+create policy "materials_delete_own"
+  on public.materials for delete
+  to authenticated
+  using (auth.uid() = user_id);
+
+-- quotations RLS policies (auth.uid() = user_id + customer ownership check when assigned)
+drop policy if exists "quotations_select_own" on public.quotations;
+create policy "quotations_select_own"
+  on public.quotations for select
+  to authenticated
+  using (auth.uid() = user_id);
+
+drop policy if exists "quotations_insert_own" on public.quotations;
+create policy "quotations_insert_own"
+  on public.quotations for insert
+  to authenticated
+  with check (
+    auth.uid() = user_id
+    and (
+      customer_id is null
+      or exists (
+        select 1 from public.customers c
+        where c.id = customer_id and c.user_id = auth.uid()
+      )
+    )
+  );
+
+drop policy if exists "quotations_update_own" on public.quotations;
+create policy "quotations_update_own"
+  on public.quotations for update
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (
+    auth.uid() = user_id
+    and (
+      customer_id is null
+      or exists (
+        select 1 from public.customers c
+        where c.id = customer_id and c.user_id = auth.uid()
+      )
+    )
+  );
+
+drop policy if exists "quotations_delete_own" on public.quotations;
+create policy "quotations_delete_own"
+  on public.quotations for delete
+  to authenticated
+  using (auth.uid() = user_id);
+
+-- quotation_items RLS policies (owned by auth.uid() AND parent quotation_id owned by auth.uid())
+drop policy if exists "quotation_items_select_own" on public.quotation_items;
+create policy "quotation_items_select_own"
+  on public.quotation_items for select
+  to authenticated
+  using (
+    auth.uid() = user_id
+    and exists (
+      select 1 from public.quotations q
+      where q.id = quotation_id and q.user_id = auth.uid()
+    )
+  );
+
+drop policy if exists "quotation_items_insert_own" on public.quotation_items;
+create policy "quotation_items_insert_own"
+  on public.quotation_items for insert
+  to authenticated
+  with check (
+    auth.uid() = user_id
+    and exists (
+      select 1 from public.quotations q
+      where q.id = quotation_id and q.user_id = auth.uid()
+    )
+  );
+
+drop policy if exists "quotation_items_update_own" on public.quotation_items;
+create policy "quotation_items_update_own"
+  on public.quotation_items for update
+  to authenticated
+  using (
+    auth.uid() = user_id
+    and exists (
+      select 1 from public.quotations q
+      where q.id = quotation_id and q.user_id = auth.uid()
+    )
+  )
+  with check (
+    auth.uid() = user_id
+    and exists (
+      select 1 from public.quotations q
+      where q.id = quotation_id and q.user_id = auth.uid()
+    )
+  );
+
+drop policy if exists "quotation_items_delete_own" on public.quotation_items;
+create policy "quotation_items_delete_own"
+  on public.quotation_items for delete
+  to authenticated
+  using (
+    auth.uid() = user_id
+    and exists (
+      select 1 from public.quotations q
+      where q.id = quotation_id and q.user_id = auth.uid()
+    )
+  );
+
+-- 9. Explicit privileges for authenticated role (revoke anonymous access)
+revoke all on table
+  public.company_settings,
+  public.customers,
+  public.materials,
+  public.quotations,
+  public.quotation_items
+from anon;
+
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on table
   public.company_settings,
   public.customers,
   public.materials,
-  public.quotations
+  public.quotations,
+  public.quotation_items
 to authenticated;
-
--- Seed default company profile settings
-insert into public.company_settings (
-  id,
-  name,
-  address,
-  phone,
-  email,
-  website,
-  tax_id,
-  prepared_by_name,
-  prepared_by_title
-)
-values (
-  1,
-  'Company Name',
-  '',
-  '',
-  'sales@company.ph',
-  '',
-  'TIN 009-482-119-000',
-  'Admin Staff',
-  'Sales Engineer'
-)
-on conflict (id) do nothing;
 
 -- Refresh Supabase API schema cache immediately
 notify pgrst, 'reload schema';

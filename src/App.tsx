@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Session } from '@supabase/supabase-js';
 import { AlertCircle, X } from 'lucide-react';
 import { AdminLogin } from './components/AdminLogin';
@@ -19,10 +19,12 @@ import {
 import { DEFAULT_COMPANY_PROFILE } from './data/defaults';
 import { supabase } from './lib/supabase';
 import {
+  clearAccountLocalCaches,
   createMaterial,
   deleteMaterial,
   deleteQuotation,
   fetchAllAppData,
+  getPinnedMaterialsStorageKey,
   saveCompanySettings,
   updateMaterial,
   updateQuotationCustomerAssignment,
@@ -55,12 +57,10 @@ function getReadableError(err: unknown, fallback: string): string {
   return fallback;
 }
 
-const PINNED_MATERIALS_KEY = 'mqg_pinned_materials_v1';
-
-function readStoredPinnedIds(key: string): string[] {
-  if (typeof window === 'undefined') return [];
+function readStoredPinnedIds(userId: string | null): string[] {
+  if (typeof window === 'undefined' || !userId) return [];
   try {
-    const raw = window.localStorage.getItem(key);
+    const raw = window.localStorage.getItem(getPinnedMaterialsStorageKey(userId));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed)
@@ -85,24 +85,38 @@ export default function App() {
   const [catalog, setCatalog] = useState<MaterialItem[]>([]);
   const [customers, setCustomers] = useState<CustomerProfile[]>([]);
   const [quotations, setQuotations] = useState<Quotation[]>([]);
-  const [pinnedMaterialIds, setPinnedMaterialIds] = useState<string[]>(() =>
-    readStoredPinnedIds(PINNED_MATERIALS_KEY)
-  );
+  const [pinnedMaterialIds, setPinnedMaterialIds] = useState<string[]>([]);
 
   const [formState, setFormState] = useState<QuotationFormState>(() =>
     createBlankFormState(generateNextQuoteNumber([]))
   );
 
-  const loadWorkspaceData = useCallback(async () => {
-    if (!supabase) return;
+  const currentUserId = session?.user?.id ?? null;
+  const activeUserIdRef = useRef<string | null>(null);
+
+  const resetWorkspaceState = useCallback((nextUserId: string | null) => {
+    setCompanyProfile({ ...DEFAULT_COMPANY_PROFILE, logoUrl: '' });
+    setCatalog([]);
+    setCustomers([]);
+    setQuotations([]);
+    setPinnedMaterialIds(readStoredPinnedIds(nextUserId));
+    setFormState(createBlankFormState(generateNextQuoteNumber([])));
+    setActiveView('builder');
+    setDbError('');
+  }, []);
+
+  const loadWorkspaceData = useCallback(async (expectedUserId: string) => {
+    if (!supabase || !expectedUserId) return;
     setIsLoadingData(true);
     setDbError('');
     try {
-      const data = await fetchAllAppData();
+      const data = await fetchAllAppData(expectedUserId);
+      if (activeUserIdRef.current !== expectedUserId) return;
       setCompanyProfile(data.companyProfile);
       setCustomers(data.customers);
       setCatalog(data.materials);
       setQuotations(data.quotations);
+      setPinnedMaterialIds(readStoredPinnedIds(expectedUserId));
       setFormState((prev) =>
         prev.id
           ? prev
@@ -112,6 +126,7 @@ export default function App() {
             }
       );
     } catch (err) {
+      if (activeUserIdRef.current !== expectedUserId) return;
       setDbError(
         getReadableError(
           err,
@@ -119,7 +134,9 @@ export default function App() {
         )
       );
     } finally {
-      setIsLoadingData(false);
+      if (activeUserIdRef.current === expectedUserId) {
+        setIsLoadingData(false);
+      }
     }
   }, []);
 
@@ -135,12 +152,24 @@ export default function App() {
       .getSession()
       .then(({ data }) => {
         if (!isMounted) return;
-        setSession(data.session ?? null);
+        const nextSession = data.session ?? null;
+        const nextUserId = nextSession?.user?.id ?? null;
+        activeUserIdRef.current = nextUserId;
+        setSession(nextSession);
+        if (nextUserId) {
+          setPinnedMaterialIds(readStoredPinnedIds(nextUserId));
+        } else {
+          clearAccountLocalCaches();
+          resetWorkspaceState(null);
+        }
         setIsCheckingAuth(false);
       })
       .catch(() => {
         if (!isMounted) return;
+        activeUserIdRef.current = null;
         setSession(null);
+        clearAccountLocalCaches();
+        resetWorkspaceState(null);
         setIsCheckingAuth(false);
       });
 
@@ -148,29 +177,33 @@ export default function App() {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       if (!isMounted) return;
-      setSession(nextSession);
-      if (!nextSession) {
-        setCompanyProfile(DEFAULT_COMPANY_PROFILE);
-        setCatalog([]);
-        setCustomers([]);
-        setQuotations([]);
-        setFormState(createBlankFormState(generateNextQuoteNumber([])));
-        setActiveView('builder');
-        setDbError('');
+      const previousUserId = activeUserIdRef.current;
+      const nextUserId = nextSession?.user?.id ?? null;
+
+      if (previousUserId !== nextUserId) {
+        if (previousUserId) {
+          clearAccountLocalCaches(previousUserId);
+        } else if (!nextUserId) {
+          clearAccountLocalCaches();
+        }
+        activeUserIdRef.current = nextUserId;
+        resetWorkspaceState(nextUserId);
       }
+
+      setSession(nextSession);
     });
 
     return () => {
       isMounted = false;
       subscription.unsubscribe();
     };
-  }, []);
+  }, [resetWorkspaceState]);
 
   useEffect(() => {
-    if (session) {
-      void loadWorkspaceData();
+    if (currentUserId) {
+      void loadWorkspaceData(currentUserId);
     }
-  }, [session, loadWorkspaceData]);
+  }, [currentUserId, loadWorkspaceData]);
 
   const customerQuoteCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -189,6 +222,10 @@ export default function App() {
 
   const handleSignOut = async () => {
     if (!supabase) return;
+    const outgoingUserId = activeUserIdRef.current;
+    activeUserIdRef.current = null;
+    clearAccountLocalCaches(outgoingUserId ?? undefined);
+    resetWorkspaceState(null);
     await supabase.auth.signOut();
   };
 
@@ -707,10 +744,15 @@ export default function App() {
     setPinnedMaterialIds((prev) => {
       if (!prev.includes(id)) return prev;
       const next = prev.filter((pid) => pid !== id);
-      try {
-        window.localStorage.setItem(PINNED_MATERIALS_KEY, JSON.stringify(next));
-      } catch {
-        // ignore storage failure
+      if (currentUserId) {
+        try {
+          window.localStorage.setItem(
+            getPinnedMaterialsStorageKey(currentUserId),
+            JSON.stringify(next)
+          );
+        } catch {
+          // ignore storage failure
+        }
       }
       return next;
     });
@@ -728,10 +770,15 @@ export default function App() {
       const next = prev.includes(materialId)
         ? prev.filter((id) => id !== materialId)
         : [materialId, ...prev];
-      try {
-        window.localStorage.setItem(PINNED_MATERIALS_KEY, JSON.stringify(next));
-      } catch {
-        // ignore storage failure
+      if (currentUserId) {
+        try {
+          window.localStorage.setItem(
+            getPinnedMaterialsStorageKey(currentUserId),
+            JSON.stringify(next)
+          );
+        } catch {
+          // ignore storage failure
+        }
       }
       return next;
     });
@@ -745,12 +792,12 @@ export default function App() {
     );
   }
 
-  if (!session) {
+  if (!session || !currentUserId) {
     return <AdminLogin />;
   }
 
   return (
-    <div className="min-h-screen bg-white text-[#0F172A] flex flex-col">
+    <div key={currentUserId} className="min-h-screen bg-white text-[#0F172A] flex flex-col">
       <Header
         companyProfile={companyProfile}
         onUpdateCompanyProfile={(profile) => void handleUpdateCompanyProfile(profile)}

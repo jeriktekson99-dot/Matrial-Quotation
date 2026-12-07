@@ -810,12 +810,10 @@ function renderDocumentWithPreset(
 
 function sanitizeFilenameSegment(value: string): string {
   return value
-    .replace(/[<>:"/\\|?*]/g, ' ')
-    .replace(/[\r\n\t]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
+    .replace(/[\\/:*?"<>|\r\n\t]+/g, '_')
+    .replace(/[\s_]+/g, '_')
     .replace(/^\.+|\.+$/g, '')
-    .trim();
+    .replace(/^_+|_+$/g, '');
 }
 
 function extractPackageKw(quote: Quotation): string {
@@ -835,35 +833,29 @@ function extractPackageKw(quote: Quotation): string {
   for (const text of candidates) {
     const match = text.match(kwPattern);
     if (match && match[1]) {
-      return `${match[1]}kW`;
+      return `${match[1]}kw`.toLowerCase();
     }
   }
   return '';
 }
 
 export function buildPdfFilename(quote: Quotation): string {
-  const packageKw = extractPackageKw(quote);
-  const location = sanitizeFilenameSegment(quote.deliveryAddress || '');
-  const clientName = sanitizeFilenameSegment(quote.customerName || '');
+  const extractedKw = extractPackageKw(quote);
+  const kwPart = sanitizeFilenameSegment(
+    extractedKw || quote.quoteNumber || 'Quotation'
+  );
+  const locationPart = sanitizeFilenameSegment(quote.deliveryAddress || '');
+  const namePart = sanitizeFilenameSegment(quote.customerName || '');
 
-  const rawName = [
-    packageKw,
-    'Solar Package',
-    packageKw,
-    location,
-    clientName,
-  ]
+  const joined = [kwPart, locationPart, namePart]
     .filter(Boolean)
-    .join(' ');
-
-  const cleaned = sanitizeFilenameSegment(rawName)
-    .replace(/\.+$/, '')
+    .join('_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '')
     .slice(0, 180)
-    .trim();
+    .replace(/^_+|_+$/g, '');
 
-  const fallback =
-    sanitizeFilenameSegment(quote.quoteNumber || '') || 'quotation';
-  return `${cleaned || fallback}.pdf`;
+  return `${joined || 'Quotation'}.pdf`;
 }
 
 export function downloadQuotationPdf(
