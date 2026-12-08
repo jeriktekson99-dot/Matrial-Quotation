@@ -15,6 +15,7 @@ const LEGACY_LOGO_CACHE_KEY = 'quotation_portal_company_logo_v1';
 const LOGO_CACHE_PREFIX = 'quotation_portal_company_logo_v2:';
 const LEGACY_PINNED_MATERIALS_KEY = 'mqg_pinned_materials_v1';
 const PINNED_MATERIALS_PREFIX = 'mqg_pinned_materials_v2:';
+const PINNED_CUSTOMERS_PREFIX = 'mqg_pinned_customers_v1:';
 
 export function getPinnedMaterialsStorageKey(userId: string): string {
   return `${PINNED_MATERIALS_PREFIX}${userId}`;
@@ -22,6 +23,45 @@ export function getPinnedMaterialsStorageKey(userId: string): string {
 
 function getLogoStorageKey(userId: string): string {
   return `${LOGO_CACHE_PREFIX}${userId}`;
+}
+
+function getPinnedCustomersStorageKey(userId: string): string {
+  return `${PINNED_CUSTOMERS_PREFIX}${userId}`;
+}
+
+type CustomerPinRecord = Record<string, string | null>;
+
+function loadCachedCustomerPins(userId: string): CustomerPinRecord {
+  try {
+    const raw = localStorage.getItem(getPinnedCustomersStorageKey(userId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as CustomerPinRecord) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveCachedCustomerPin(
+  userId: string,
+  customerId: string,
+  isPinned: boolean,
+  pinnedAt: string | null
+): void {
+  try {
+    const current = loadCachedCustomerPins(userId);
+    if (isPinned) {
+      current[customerId] = pinnedAt;
+    } else {
+      delete current[customerId];
+    }
+    localStorage.setItem(
+      getPinnedCustomersStorageKey(userId),
+      JSON.stringify(current)
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 function loadCachedLogo(userId: string): string {
@@ -52,6 +92,7 @@ export function clearAccountLocalCaches(userId?: string): void {
     if (userId) {
       localStorage.removeItem(getLogoStorageKey(userId));
       localStorage.removeItem(getPinnedMaterialsStorageKey(userId));
+      localStorage.removeItem(getPinnedCustomersStorageKey(userId));
     }
   } catch {
     // Ignore storage access errors
@@ -80,6 +121,8 @@ interface CustomerRow {
   phone: string;
   company: string;
   delivery_address: string;
+  is_pinned?: boolean | null;
+  pinned_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -171,7 +214,20 @@ function mapCompanyRow(row: CompanySettingsRow, userId: string): CompanyProfile 
   };
 }
 
-function mapCustomerRow(row: CustomerRow): CustomerProfile {
+function mapCustomerRow(
+  row: CustomerRow,
+  cachedPins?: CustomerPinRecord
+): CustomerProfile {
+  const hasPinColumns = typeof row.is_pinned === 'boolean';
+  const isPinned = hasPinColumns
+    ? Boolean(row.is_pinned)
+    : Boolean(cachedPins && row.id in cachedPins);
+  const pinnedAt = hasPinColumns
+    ? row.pinned_at ?? null
+    : cachedPins && row.id in cachedPins
+      ? cachedPins[row.id] ?? null
+      : null;
+
   return {
     id: row.id,
     name: row.name,
@@ -179,6 +235,8 @@ function mapCustomerRow(row: CustomerRow): CustomerProfile {
     phone: row.phone ?? '',
     company: row.company ?? '',
     deliveryAddress: row.delivery_address ?? '',
+    isPinned,
+    pinnedAt,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -228,6 +286,21 @@ function mapQuotationRow(row: QuotationRow): Quotation {
   };
 }
 
+function isMissingPinColumnError(err: unknown): boolean {
+  const msg =
+    err && typeof err === 'object' && 'message' in err
+      ? String((err as { message?: unknown }).message || '').toLowerCase()
+      : '';
+  const code =
+    err && typeof err === 'object' && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  return (
+    (code === 'PGRST204' || code === '42703' || msg.includes('schema cache')) &&
+    (msg.includes('is_pinned') || msg.includes('pinned_at'))
+  );
+}
+
 function formatSupabaseError(err: unknown): Error {
   const msg =
     err && typeof err === 'object' && 'message' in err
@@ -239,11 +312,13 @@ function formatSupabaseError(err: unknown): Error {
       : '';
   if (
     code === '42703' ||
-    /column\s+[\w.]*user_id\s+does\s+not\s+exist/i.test(msg) ||
+    code === 'PGRST204' ||
+    /column\s+[\w.]*(user_id|is_pinned|pinned_at)\s+does\s+not\s+exist/i.test(msg) ||
+    /could\s+not\s+find\s+the\s+['"]?(user_id|is_pinned|pinned_at)['"]?\s+column/i.test(msg) ||
     /relation\s+["']?public\.quotation_items["']?\s+does\s+not\s+exist/i.test(msg)
   ) {
     return new Error(
-      'Database update required: run the non-destructive supabase/schema.sql script in your Supabase SQL Editor to add user_id columns and RLS policies without erasing existing data.'
+      'Database update required: run the non-destructive supabase/schema.sql script in your Supabase SQL Editor to add the latest columns and refresh the schema cache.'
     );
   }
   return err instanceof Error ? err : new Error(msg || 'Database request failed.');
@@ -297,11 +372,14 @@ export async function fetchAllAppData(expectedUserId?: string): Promise<{
   const companyProfile = settingsRes.data
     ? mapCompanyRow(settingsRes.data, userId)
     : { ...DEFAULT_COMPANY_PROFILE, logoUrl: '' };
+  const cachedPins = loadCachedCustomerPins(userId);
 
   return {
     userId,
     companyProfile,
-    customers: (customersRes.data || []).map(mapCustomerRow),
+    customers: (customersRes.data || []).map((row) =>
+      mapCustomerRow(row, cachedPins)
+    ),
     materials: (materialsRes.data || []).map(mapMaterialRow),
     quotations: (quotationsRes.data || []).map(mapQuotationRow),
   };
@@ -365,26 +443,95 @@ export async function upsertCustomer(
 ): Promise<CustomerProfile> {
   const client = requireClient();
   const userId = await requireAuthenticatedUserId();
+  const basePayload = {
+    id: customer.id,
+    user_id: userId,
+    name: customer.name,
+    email: customer.email,
+    phone: customer.phone,
+    company: customer.company,
+    delivery_address: customer.deliveryAddress,
+    created_at: customer.createdAt,
+    updated_at: customer.updatedAt,
+  };
+
   const { data, error } = await client
     .from('customers')
     .upsert(
       {
-        id: customer.id,
-        user_id: userId,
-        name: customer.name,
-        email: customer.email,
-        phone: customer.phone,
-        company: customer.company,
-        delivery_address: customer.deliveryAddress,
-        created_at: customer.createdAt,
-        updated_at: customer.updatedAt,
+        ...basePayload,
+        is_pinned: Boolean(customer.isPinned),
+        pinned_at: customer.isPinned ? customer.pinnedAt ?? null : null,
       },
       { onConflict: 'id' }
     )
     .select('*')
     .single<CustomerRow>();
 
-  if (error) throw error;
+  if (error) {
+    if (isMissingPinColumnError(error)) {
+      saveCachedCustomerPin(
+        userId,
+        customer.id,
+        Boolean(customer.isPinned),
+        customer.isPinned ? customer.pinnedAt ?? null : null
+      );
+      const fallback = await client
+        .from('customers')
+        .upsert(basePayload, { onConflict: 'id' })
+        .select('*')
+        .single<CustomerRow>();
+      if (fallback.error) throw formatSupabaseError(fallback.error);
+      return {
+        ...mapCustomerRow(fallback.data),
+        isPinned: Boolean(customer.isPinned),
+        pinnedAt: customer.isPinned ? customer.pinnedAt ?? null : null,
+      };
+    }
+    throw formatSupabaseError(error);
+  }
+  return mapCustomerRow(data);
+}
+
+export async function updateCustomerPin(
+  customerId: string,
+  isPinned: boolean,
+  pinnedAt: string | null
+): Promise<CustomerProfile> {
+  const client = requireClient();
+  const userId = await requireAuthenticatedUserId();
+  const nextPinnedAt = isPinned ? pinnedAt : null;
+
+  const { data, error } = await client
+    .from('customers')
+    .update({
+      is_pinned: isPinned,
+      pinned_at: nextPinnedAt,
+    })
+    .eq('id', customerId)
+    .eq('user_id', userId)
+    .select('*')
+    .single<CustomerRow>();
+
+  if (error) {
+    if (isMissingPinColumnError(error)) {
+      saveCachedCustomerPin(userId, customerId, isPinned, nextPinnedAt);
+      const existing = await client
+        .from('customers')
+        .select('*')
+        .eq('id', customerId)
+        .eq('user_id', userId)
+        .single<CustomerRow>();
+      if (existing.error) throw formatSupabaseError(existing.error);
+      return {
+        ...mapCustomerRow(existing.data),
+        isPinned,
+        pinnedAt: nextPinnedAt,
+      };
+    }
+    throw formatSupabaseError(error);
+  }
+  saveCachedCustomerPin(userId, customerId, Boolean(data.is_pinned), data.pinned_at ?? null);
   return mapCustomerRow(data);
 }
 

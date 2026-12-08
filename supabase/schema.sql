@@ -41,12 +41,16 @@ create table if not exists public.customers (
   phone text not null default '',
   company text not null default '',
   delivery_address text not null default '',
+  is_pinned boolean not null default false,
+  pinned_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
 alter table public.customers
-  add column if not exists user_id uuid references auth.users(id) on delete cascade;
+  add column if not exists user_id uuid references auth.users(id) on delete cascade,
+  add column if not exists is_pinned boolean not null default false,
+  add column if not exists pinned_at timestamptz;
 
 -- 3. Material Catalog (strictly owned by user_id)
 create table if not exists public.materials (
@@ -225,6 +229,7 @@ end $$;
 -- 7. Indexes for per-account sorting, upsert conflict target, and lookups
 create unique index if not exists idx_company_settings_user_id on public.company_settings (user_id);
 create index if not exists idx_customers_user_updated on public.customers (user_id, updated_at desc);
+create index if not exists idx_customers_user_pinned_updated on public.customers (user_id, is_pinned desc, pinned_at desc nulls last, updated_at desc);
 create index if not exists idx_materials_user_updated on public.materials (user_id, updated_at desc);
 create index if not exists idx_quotations_user_updated on public.quotations (user_id, updated_at desc);
 create index if not exists idx_quotations_customer_id on public.quotations (customer_id);

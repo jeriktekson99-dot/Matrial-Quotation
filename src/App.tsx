@@ -26,6 +26,7 @@ import {
   fetchAllAppData,
   getPinnedMaterialsStorageKey,
   saveCompanySettings,
+  updateCustomerPin,
   updateMaterial,
   updateQuotationCustomerAssignment,
   updateQuotationStatus,
@@ -274,6 +275,8 @@ export default function App() {
           phone: quote.customerPhone.trim(),
           company: quote.customerCompany.trim(),
           deliveryAddress: quote.deliveryAddress.trim(),
+          isPinned: Boolean(existing.isPinned),
+          pinnedAt: existing.pinnedAt ?? null,
           updatedAt: now,
         }
       : {
@@ -283,6 +286,8 @@ export default function App() {
           phone: quote.customerPhone.trim(),
           company: quote.customerCompany.trim(),
           deliveryAddress: quote.deliveryAddress.trim(),
+          isPinned: false,
+          pinnedAt: null,
           createdAt: now,
           updatedAt: now,
         };
@@ -452,6 +457,8 @@ export default function App() {
           phone: target.newCustomer.phone.trim(),
           company: target.newCustomer.company.trim(),
           deliveryAddress: target.newCustomer.deliveryAddress.trim(),
+          isPinned: false,
+          pinnedAt: null,
           createdAt: now,
           updatedAt: now,
         });
@@ -784,6 +791,37 @@ export default function App() {
     });
   };
 
+  const handleTogglePinCustomer = async (customer: CustomerProfile) => {
+    const nextPinned = !Boolean(customer.isPinned);
+    const nextPinnedAt = nextPinned ? new Date().toISOString() : null;
+    const previousCustomers = customers;
+
+    setCustomers((prev) =>
+      prev.map((c) =>
+        c.id === customer.id
+          ? { ...c, isPinned: nextPinned, pinnedAt: nextPinnedAt }
+          : c
+      )
+    );
+    setDbError('');
+
+    try {
+      const saved = await updateCustomerPin(
+        customer.id,
+        nextPinned,
+        nextPinnedAt
+      );
+      setCustomers((prev) =>
+        prev.map((c) => (c.id === saved.id ? saved : c))
+      );
+    } catch (err) {
+      setCustomers(previousCustomers);
+      setDbError(
+        getReadableError(err, 'Failed to update customer pin status.')
+      );
+    }
+  };
+
   if (isCheckingAuth) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
@@ -882,6 +920,9 @@ export default function App() {
                 onNewQuoteForCustomer={handleNewQuoteForCustomer}
                 onUnassignFromCustomer={(quote) =>
                   void handleUnassignQuotationFromCustomer(quote)
+                }
+                onTogglePinCustomer={(customer) =>
+                  void handleTogglePinCustomer(customer)
                 }
               />
             )}

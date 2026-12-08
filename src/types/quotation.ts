@@ -9,6 +9,8 @@ export interface CustomerProfile {
   phone: string;
   company: string;
   deliveryAddress: string;
+  isPinned?: boolean;
+  pinnedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }

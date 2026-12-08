@@ -4,6 +4,7 @@ import {
   Download,
   FilePlus,
   Pencil,
+  Pin,
   Search,
   UserMinus,
   Users,
@@ -24,6 +25,7 @@ interface CustomerDirectoryProps {
   onDownloadPdf: (quote: Quotation) => void;
   onNewQuoteForCustomer: (customer: CustomerProfile) => void;
   onUnassignFromCustomer: (quote: Quotation) => void;
+  onTogglePinCustomer: (customer: CustomerProfile) => void;
 }
 
 export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
@@ -34,10 +36,11 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
   onDownloadPdf,
   onNewQuoteForCustomer,
   onUnassignFromCustomer,
+  onTogglePinCustomer,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(
-    customers[0]?.id ?? null
+    null
   );
 
   const quotesByCustomer = useMemo(() => {
@@ -57,9 +60,9 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
     return map;
   }, [quotations]);
 
-  const filteredCustomers = useMemo(() => {
+  const { pinnedCustomers, regularCustomers, orderedCustomers } = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const list = q
+    const matched = q
       ? customers.filter(
           (c) =>
             c.name.toLowerCase().includes(q) ||
@@ -68,26 +71,126 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
             c.phone.toLowerCase().includes(q)
         )
       : customers;
-    return [...list].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+    const pinned = matched
+      .filter((c) => Boolean(c.isPinned))
+      .sort((a, b) =>
+        (b.pinnedAt || b.updatedAt).localeCompare(a.pinnedAt || a.updatedAt)
+      );
+
+    const regular = matched
+      .filter((c) => !c.isPinned)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+    return {
+      pinnedCustomers: pinned,
+      regularCustomers: regular,
+      orderedCustomers: [...pinned, ...regular],
+    };
   }, [customers, searchQuery]);
+
+  const totalPinnedCount = useMemo(
+    () => customers.filter((c) => Boolean(c.isPinned)).length,
+    [customers]
+  );
 
   useEffect(() => {
     if (
-      filteredCustomers.length > 0 &&
+      orderedCustomers.length > 0 &&
       (!selectedCustomerId ||
-        !filteredCustomers.some((c) => c.id === selectedCustomerId))
+        !orderedCustomers.some((c) => c.id === selectedCustomerId))
     ) {
-      setSelectedCustomerId(filteredCustomers[0].id);
-    } else if (filteredCustomers.length === 0) {
+      setSelectedCustomerId(orderedCustomers[0].id);
+    } else if (orderedCustomers.length === 0) {
       setSelectedCustomerId(null);
     }
-  }, [filteredCustomers, selectedCustomerId]);
+  }, [orderedCustomers, selectedCustomerId]);
 
   const selectedCustomer =
-    filteredCustomers.find((c) => c.id === selectedCustomerId) || null;
+    orderedCustomers.find((c) => c.id === selectedCustomerId) || null;
   const selectedQuotes = selectedCustomer
     ? quotesByCustomer.get(selectedCustomer.id) || []
     : [];
+
+  const renderCustomerRow = (customer: CustomerProfile) => {
+    const customerQuotes = quotesByCustomer.get(customer.id) || [];
+    const isActive = customer.id === selectedCustomerId;
+    const isPinned = Boolean(customer.isPinned);
+    const totalQuoted = customerQuotes.reduce((sum, q) => sum + q.grandTotal, 0);
+
+    return (
+      <div
+        key={customer.id}
+        className={`flex items-stretch transition-colors ${
+          isActive
+            ? 'bg-[#0F172A] text-white'
+            : isPinned
+              ? 'bg-[#F8FAFC] hover:bg-slate-100/80 text-[#0F172A] border-l-2 border-l-[#0F172A]'
+              : 'bg-white hover:bg-[#F8FAFC] text-[#0F172A]'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => setSelectedCustomerId(customer.id)}
+          className="flex-1 min-w-0 text-left px-4 py-3.5 cursor-pointer"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="font-medium text-sm truncate">
+              {customer.name}
+            </div>
+            <span
+              className={`text-xs tabular-nums shrink-0 ${
+                isActive ? 'text-slate-300' : 'text-slate-500'
+              }`}
+            >
+              {customerQuotes.length}{' '}
+              {customerQuotes.length === 1 ? 'quote' : 'quotes'}
+            </span>
+          </div>
+          {customer.company && (
+            <div
+              className={`text-xs truncate mt-0.5 ${
+                isActive ? 'text-slate-300' : 'text-slate-500'
+              }`}
+            >
+              {customer.company}
+            </div>
+          )}
+          <div
+            className={`text-xs mt-1.5 flex items-center justify-between gap-2 ${
+              isActive ? 'text-slate-300' : 'text-slate-500'
+            }`}
+          >
+            <span className="truncate">
+              {customer.phone || customer.email || 'No contact info'}
+            </span>
+            <span className="tabular-nums font-medium shrink-0">
+              {formatCurrency(totalQuoted)}
+            </span>
+          </div>
+        </button>
+
+        {!isPinned && (
+          <div className="flex items-start pt-3 pr-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => onTogglePinCustomer(customer)}
+              aria-label={`Pin ${customer.name} to priority list`}
+              aria-pressed={false}
+              title="Pin to Priority List"
+              className={`w-7 h-7 rounded flex items-center justify-center transition-colors cursor-pointer ${
+                isActive
+                  ? 'text-slate-300 hover:text-white hover:bg-slate-800'
+                  : 'text-slate-400 hover:text-[#0F172A] hover:bg-slate-200/70'
+              }`}
+            >
+              <Pin className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-6">
@@ -99,6 +202,7 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
           </p>
         </div>
         <span className="text-xs text-slate-500 tabular-nums">
+          {totalPinnedCount > 0 ? `${totalPinnedCount} priority · ` : ''}
           {customers.length} {customers.length === 1 ? 'customer' : 'customers'}
         </span>
       </div>
@@ -130,64 +234,44 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
               </div>
             </div>
 
-            <div className="divide-y divide-slate-200 max-h-[640px] overflow-y-auto">
-              {filteredCustomers.length > 0 ? (
-                filteredCustomers.map((customer) => {
-                  const customerQuotes = quotesByCustomer.get(customer.id) || [];
-                  const isActive = customer.id === selectedCustomerId;
-                  const totalQuoted = customerQuotes.reduce(
-                    (sum, q) => sum + q.grandTotal,
-                    0
-                  );
-
-                  return (
-                    <button
-                      key={customer.id}
-                      type="button"
-                      onClick={() => setSelectedCustomerId(customer.id)}
-                      className={`w-full text-left px-4 py-3.5 transition-colors cursor-pointer ${
-                        isActive
-                          ? 'bg-[#0F172A] text-white'
-                          : 'bg-white hover:bg-[#F8FAFC] text-[#0F172A]'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="font-medium text-sm truncate">
-                          {customer.name}
-                        </div>
-                        <span
-                          className={`text-xs tabular-nums shrink-0 ${
-                            isActive ? 'text-slate-300' : 'text-slate-500'
-                          }`}
-                        >
-                          {customerQuotes.length}{' '}
-                          {customerQuotes.length === 1 ? 'quote' : 'quotes'}
+            <div className="max-h-[640px] overflow-y-auto divide-y divide-slate-200">
+              {orderedCustomers.length > 0 ? (
+                <>
+                  {pinnedCustomers.length > 0 && (
+                    <div>
+                      <div className="px-4 py-2 bg-slate-100 border-b border-slate-200 flex items-center justify-between">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#0F172A]">
+                          <Pin className="w-3 h-3 fill-current" />
+                          <span>Priority Customers</span>
+                        </span>
+                        <span className="text-[11px] font-medium text-slate-600 tabular-nums">
+                          {pinnedCustomers.length}
                         </span>
                       </div>
-                      {customer.company && (
-                        <div
-                          className={`text-xs truncate mt-0.5 ${
-                            isActive ? 'text-slate-300' : 'text-slate-500'
-                          }`}
-                        >
-                          {customer.company}
+                      <div className="divide-y divide-slate-200">
+                        {pinnedCustomers.map(renderCustomerRow)}
+                      </div>
+                    </div>
+                  )}
+
+                  {regularCustomers.length > 0 && (
+                    <div>
+                      {pinnedCustomers.length > 0 && (
+                        <div className="px-4 py-2 bg-[#F8FAFC] border-b border-slate-200 flex items-center justify-between">
+                          <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                            All Customers
+                          </span>
+                          <span className="text-[11px] text-slate-500 tabular-nums">
+                            {regularCustomers.length}
+                          </span>
                         </div>
                       )}
-                      <div
-                        className={`text-xs mt-1.5 flex items-center justify-between gap-2 ${
-                          isActive ? 'text-slate-300' : 'text-slate-500'
-                        }`}
-                      >
-                        <span className="truncate">
-                          {customer.phone || customer.email || 'No contact info'}
-                        </span>
-                        <span className="tabular-nums font-medium shrink-0">
-                          {formatCurrency(totalQuoted)}
-                        </span>
+                      <div className="divide-y divide-slate-200">
+                        {regularCustomers.map(renderCustomerRow)}
                       </div>
-                    </button>
-                  );
-                })
+                    </div>
+                  )}
+                </>
               ) : (
                 <div className="p-8 text-center text-xs text-slate-500">
                   No customers match your search.
@@ -203,9 +287,17 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
                 <section className="bg-[#F8FAFC] border border-slate-200 rounded-lg p-5 sm:p-6">
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                     <div>
-                      <h2 className="text-lg font-semibold text-[#0F172A]">
-                        {selectedCustomer.name}
-                      </h2>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-lg font-semibold text-[#0F172A]">
+                          {selectedCustomer.name}
+                        </h2>
+                        {selectedCustomer.isPinned && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-slate-300 text-[11px] font-medium text-[#0F172A]">
+                            <Pin className="w-3 h-3 fill-current" />
+                            <span>Priority</span>
+                          </span>
+                        )}
+                      </div>
                       {selectedCustomer.company && (
                         <p className="text-sm text-slate-600 mt-0.5">
                           {selectedCustomer.company}
@@ -213,14 +305,36 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
                       )}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => onNewQuoteForCustomer(selectedCustomer)}
-                      className="h-9 px-3.5 text-xs sm:text-sm font-medium text-white bg-[#0F172A] hover:bg-slate-800 rounded-md transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <FilePlus className="w-3.5 h-3.5" />
-                      <span>New Quote for Customer</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onTogglePinCustomer(selectedCustomer)}
+                        aria-pressed={Boolean(selectedCustomer.isPinned)}
+                        className={`h-9 px-3 text-xs sm:text-sm font-medium rounded-md transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer border ${
+                          selectedCustomer.isPinned
+                            ? 'bg-white text-[#0F172A] border-slate-300 hover:bg-slate-100'
+                            : 'bg-white text-slate-600 border-slate-200 hover:text-[#0F172A] hover:border-slate-300'
+                        }`}
+                      >
+                        <Pin
+                          className={`w-3.5 h-3.5 ${
+                            selectedCustomer.isPinned ? 'fill-current' : ''
+                          }`}
+                        />
+                        <span>
+                          {selectedCustomer.isPinned ? 'Pinned' : 'Pin Customer'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onNewQuoteForCustomer(selectedCustomer)}
+                        className="h-9 px-3.5 text-xs sm:text-sm font-medium text-white bg-[#0F172A] hover:bg-slate-800 rounded-md transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <FilePlus className="w-3.5 h-3.5" />
+                        <span>New Quote for Customer</span>
+                      </button>
+                    </div>
                   </div>
 
                   <dl className="mt-4 pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
