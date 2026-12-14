@@ -145,8 +145,9 @@ export const QuotationHistory: React.FC<QuotationHistoryProps> = ({
           c.email &&
           c.email.trim().toLowerCase() ===
             quote.customerEmail.trim().toLowerCase()) ||
-        (c.name.trim().toLowerCase() ===
-          quote.customerName.trim().toLowerCase() &&
+        (Boolean(quote.customerName.trim() || quote.customerCompany.trim()) &&
+          c.name.trim().toLowerCase() ===
+            quote.customerName.trim().toLowerCase() &&
           c.company.trim().toLowerCase() ===
             quote.customerCompany.trim().toLowerCase())
     );
@@ -192,10 +193,6 @@ export const QuotationHistory: React.FC<QuotationHistoryProps> = ({
     }
 
     const trimmedName = newCustomerDraft.name.trim();
-    if (!trimmedName) {
-      setAssignError('Customer Full Name is required.');
-      return;
-    }
 
     setIsAssigning(true);
     try {
@@ -309,7 +306,7 @@ export const QuotationHistory: React.FC<QuotationHistoryProps> = ({
                     </td>
                     <td className="py-3.5 px-3">
                       <div className="font-medium text-[#0F172A]">
-                        {quote.customerName}
+                        {quote.customerName?.trim() || 'Unnamed Customer'}
                       </div>
                       {quote.customerCompany && (
                         <div className="text-xs text-slate-500">
@@ -566,12 +563,11 @@ export const QuotationHistory: React.FC<QuotationHistoryProps> = ({
                         htmlFor="assign-new-name"
                         className="block text-xs font-medium text-slate-700 mb-1"
                       >
-                        Full Name <span className="text-red-600">*</span>
+                        Full Name <span className="text-slate-400 font-normal">(optional)</span>
                       </label>
                       <input
                         id="assign-new-name"
                         type="text"
-                        required
                         value={newCustomerDraft.name}
                         onChange={(e) =>
                           setNewCustomerDraft((prev) => ({
@@ -721,8 +717,11 @@ export const QuotationHistory: React.FC<QuotationHistoryProps> = ({
                 Are you sure you want to delete{' '}
                 <span className="font-medium text-[#0F172A]">
                   {quotePendingDelete.quoteNumber}
-                </span>{' '}
-                for {quotePendingDelete.customerName}? This action cannot be undone.
+                </span>
+                {quotePendingDelete.customerName?.trim()
+                  ? ` for ${quotePendingDelete.customerName}`
+                  : ''}
+                ? This action cannot be undone.
               </p>
             </div>
             <div className="flex items-center justify-end gap-2 pt-2">

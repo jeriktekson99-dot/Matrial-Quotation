@@ -36,7 +36,7 @@ alter table public.company_settings
 create table if not exists public.customers (
   id text primary key,
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
-  name text not null,
+  name text not null default '',
   email text not null default '',
   phone text not null default '',
   company text not null default '',
@@ -51,6 +51,9 @@ alter table public.customers
   add column if not exists user_id uuid references auth.users(id) on delete cascade,
   add column if not exists is_pinned boolean not null default false,
   add column if not exists pinned_at timestamptz;
+
+alter table public.customers
+  alter column name set default '';
 
 -- 3. Material Catalog (strictly owned by user_id)
 create table if not exists public.materials (
@@ -74,7 +77,7 @@ create table if not exists public.quotations (
   document_title text not null default '',
   issue_date text not null,
   customer_id text references public.customers(id) on delete set null,
-  customer_name text not null,
+  customer_name text not null default '',
   customer_email text not null default '',
   customer_phone text not null default '',
   customer_company text not null default '',
@@ -99,6 +102,9 @@ alter table public.quotations
   add column if not exists document_title text not null default '',
   add column if not exists created_by uuid default auth.uid(),
   add column if not exists user_id uuid references auth.users(id) on delete cascade;
+
+alter table public.quotations
+  alter column customer_name set default '';
 
 -- 5. Quotation Line Items (owned by user_id and parent quotation_id)
 create table if not exists public.quotation_items (

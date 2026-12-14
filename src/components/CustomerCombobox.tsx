@@ -85,7 +85,7 @@ export const CustomerCombobox: React.FC<CustomerComboboxProps> = ({
             <>
               <UserCheck className="w-4 h-4 text-[#2563EB] shrink-0" />
               <span className="font-medium text-[#0F172A] truncate">
-                {selectedCustomer.name}
+                {selectedCustomer.name.trim() || 'Unnamed Customer'}
               </span>
               {selectedCustomer.company && (
                 <span className="text-xs text-slate-500 truncate">
@@ -138,7 +138,7 @@ export const CustomerCombobox: React.FC<CustomerComboboxProps> = ({
                   >
                     <div className="min-w-0">
                       <div className="text-xs font-semibold text-[#0F172A] truncate">
-                        {customer.name}
+                        {customer.name.trim() || 'Unnamed Customer'}
                         {customer.company && (
                           <span className="font-normal text-slate-500">
                             {' '}

@@ -262,6 +262,7 @@ export default function App() {
           return true;
         }
         return (
+          Boolean(trimmedName || trimmedCompany) &&
           c.name.trim().toLowerCase() === trimmedName.toLowerCase() &&
           c.company.trim().toLowerCase() === trimmedCompany
         );

@@ -136,7 +136,7 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
         >
           <div className="flex items-start justify-between gap-2">
             <div className="font-medium text-sm truncate">
-              {customer.name}
+              {customer.name.trim() || 'Unnamed Customer'}
             </div>
             <span
               className={`text-xs tabular-nums shrink-0 ${
@@ -175,7 +175,7 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
             <button
               type="button"
               onClick={() => onTogglePinCustomer(customer)}
-              aria-label={`Pin ${customer.name} to priority list`}
+              aria-label={`Pin ${customer.name.trim() || 'Unnamed Customer'} to priority list`}
               aria-pressed={false}
               title="Pin to Priority List"
               className={`w-7 h-7 rounded flex items-center justify-center transition-colors cursor-pointer ${
@@ -289,7 +289,7 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <h2 className="text-lg font-semibold text-[#0F172A]">
-                          {selectedCustomer.name}
+                          {selectedCustomer.name.trim() || 'Unnamed Customer'}
                         </h2>
                         {selectedCustomer.isPinned && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-slate-300 text-[11px] font-medium text-[#0F172A]">

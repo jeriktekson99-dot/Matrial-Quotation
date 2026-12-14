@@ -360,10 +360,6 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
 
   const handleSave = async (downloadPdf: boolean) => {
     if (isSaving) return;
-    if (!formState.customerName.trim()) {
-      setValidationError('Customer Full Name is required before saving.');
-      return;
-    }
 
     const cleanedGroups: QuotationCategoryGroup[] = formState.groups
       .map((group) => {
@@ -667,8 +663,9 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
                     <span>
                       Assigned to customer{' '}
                       <span className="font-semibold text-[#0F172A]">
-                        {customers.find((c) => c.id === formState.customerId)?.name ||
-                          formState.customerName}
+                        {customers.find((c) => c.id === formState.customerId)?.name?.trim() ||
+                          formState.customerName.trim() ||
+                          'Unnamed Customer'}
                       </span>{' '}
                       (stored under the Customers tab).
                     </span>
@@ -714,12 +711,11 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
                     htmlFor="customer-name"
                     className="block text-xs font-medium text-slate-700 mb-1.5"
                   >
-                    Full Name <span className="text-red-600">*</span>
+                    Full Name <span className="text-slate-400 font-normal">(optional)</span>
                   </label>
                   <input
                     id="customer-name"
                     type="text"
-                    required
                     value={formState.customerName}
                     onChange={(e) => updateField('customerName', e.target.value)}
                     placeholder="e.g. Marco Villareal"
