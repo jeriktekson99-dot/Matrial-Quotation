@@ -3,6 +3,7 @@ import {
   Copy,
   Download,
   FileText,
+  ImageDown,
   Pencil,
   Plus,
   Search,
@@ -39,6 +40,7 @@ interface QuotationHistoryProps {
   onOpenQuotation: (quote: Quotation) => void;
   onDuplicateQuotation: (quote: Quotation) => void;
   onDownloadPdf: (quote: Quotation) => void;
+  onDownloadImage: (quote: Quotation) => Promise<void> | void;
   onUpdateStatus: (quoteId: string, status: QuotationStatus) => void;
   onAssignToCustomer: (
     quote: Quotation,
@@ -72,6 +74,7 @@ export const QuotationHistory: React.FC<QuotationHistoryProps> = ({
   onOpenQuotation,
   onDuplicateQuotation,
   onDownloadPdf,
+  onDownloadImage,
   onUpdateStatus,
   onAssignToCustomer,
   onDeleteQuotation,
@@ -80,6 +83,7 @@ export const QuotationHistory: React.FC<QuotationHistoryProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | QuotationStatus>('All');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [exportingImageId, setExportingImageId] = useState<string | null>(null);
 
   const [assignTargetQuote, setAssignTargetQuote] = useState<Quotation | null>(null);
   const [assignMode, setAssignMode] = useState<'existing' | 'new'>('existing');
@@ -364,6 +368,24 @@ export const QuotationHistory: React.FC<QuotationHistoryProps> = ({
                         >
                           <Copy className="w-3.5 h-3.5" />
                           <span>Duplicate</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (exportingImageId) return;
+                            setExportingImageId(quote.id);
+                            Promise.resolve(onDownloadImage(quote)).finally(() =>
+                              setExportingImageId((curr) =>
+                                curr === quote.id ? null : curr
+                              )
+                            );
+                          }}
+                          disabled={exportingImageId === quote.id}
+                          title="Download PNG Image"
+                          className="h-8 px-2.5 text-xs font-medium text-[#0F172A] hover:bg-white border border-slate-200 bg-[#F8FAFC] disabled:opacity-60 rounded transition-colors inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                        >
+                          <ImageDown className="w-3.5 h-3.5" />
+                          <span>{exportingImageId === quote.id ? '...' : 'Image'}</span>
                         </button>
                         <button
                           type="button"

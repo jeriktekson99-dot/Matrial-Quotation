@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   FolderPlus,
+  ImageDown,
   Plus,
   RotateCcw,
   Save,
@@ -70,7 +71,7 @@ interface QuotationBuilderProps {
   onChangeForm: React.Dispatch<React.SetStateAction<QuotationFormState>>;
   onSaveQuotation: (
     quote: Quotation,
-    downloadPdf: boolean,
+    exportFormat: 'none' | 'pdf' | 'image',
     assignToCustomer: boolean
   ) => Promise<boolean>;
   onResetForm: () => void;
@@ -358,7 +359,7 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
     }));
   };
 
-  const handleSave = async (downloadPdf: boolean) => {
+  const handleSave = async (exportFormat: 'none' | 'pdf' | 'image') => {
     if (isSaving) return;
 
     const cleanedGroups: QuotationCategoryGroup[] = formState.groups
@@ -464,21 +465,29 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
     const shouldAssign = Boolean(formState.customerId || formState.assignToCustomer);
     setIsSaving(true);
     try {
-      const saved = await onSaveQuotation(quoteToSave, downloadPdf, shouldAssign);
+      const saved = await onSaveQuotation(quoteToSave, exportFormat, shouldAssign);
       if (saved) {
         setValidationError('');
+        const exportSuffix =
+          exportFormat === 'pdf'
+            ? 'and A4 PDF downloaded.'
+            : exportFormat === 'image'
+              ? 'and PNG image downloaded.'
+              : '';
         setFeedbackMessage(
           shouldAssign
-            ? downloadPdf
-              ? `Quotation ${quoteToSave.quoteNumber} assigned to customer and A4 PDF downloaded.`
+            ? exportSuffix
+              ? `Quotation ${quoteToSave.quoteNumber} assigned to customer ${exportSuffix}`
               : `Quotation ${quoteToSave.quoteNumber} saved and assigned to Customers tab.`
-            : downloadPdf
-              ? `Quotation ${quoteToSave.quoteNumber} saved to Quotation History and A4 PDF downloaded.`
+            : exportSuffix
+              ? `Quotation ${quoteToSave.quoteNumber} saved to Quotation History ${exportSuffix}`
               : `Quotation ${quoteToSave.quoteNumber} saved to Quotation History.`
         );
       } else {
         setValidationError('Failed to save quotation to the database.');
       }
+    } catch {
+      setValidationError('Failed to export quotation image.');
     } finally {
       setIsSaving(false);
     }
@@ -1502,7 +1511,7 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
               <button
                 type="button"
                 disabled={isSaving}
-                onClick={() => void handleSave(false)}
+                onClick={() => void handleSave('none')}
                 className="h-10 px-4 text-sm font-medium text-[#0F172A] bg-white border border-slate-200 hover:bg-[#F8FAFC] disabled:opacity-60 rounded-md transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
               >
                 <Save className="w-4 h-4" />
@@ -1511,7 +1520,16 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
               <button
                 type="button"
                 disabled={isSaving}
-                onClick={() => void handleSave(true)}
+                onClick={() => void handleSave('image')}
+                className="h-10 px-4 text-sm font-medium text-[#0F172A] bg-white border border-slate-200 hover:bg-[#F8FAFC] disabled:opacity-60 rounded-md transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
+              >
+                <ImageDown className="w-4 h-4" />
+                <span>{isSaving ? 'Saving...' : 'Save & Download Image'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => void handleSave('pdf')}
                 className="h-10 px-5 text-sm font-medium text-white bg-[#0F172A] hover:bg-slate-800 disabled:opacity-60 rounded-md transition-colors inline-flex items-center gap-2 whitespace-nowrap cursor-pointer"
               >
                 <Download className="w-4 h-4" />

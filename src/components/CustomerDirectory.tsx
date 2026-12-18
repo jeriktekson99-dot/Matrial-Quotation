@@ -3,6 +3,7 @@ import {
   Copy,
   Download,
   FilePlus,
+  ImageDown,
   Pencil,
   Pin,
   Search,
@@ -23,6 +24,7 @@ interface CustomerDirectoryProps {
   onOpenQuotation: (quote: Quotation) => void;
   onDuplicateQuotation: (quote: Quotation) => void;
   onDownloadPdf: (quote: Quotation) => void;
+  onDownloadImage: (quote: Quotation) => Promise<void> | void;
   onNewQuoteForCustomer: (customer: CustomerProfile) => void;
   onUnassignFromCustomer: (quote: Quotation) => void;
   onTogglePinCustomer: (customer: CustomerProfile) => void;
@@ -34,6 +36,7 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
   onOpenQuotation,
   onDuplicateQuotation,
   onDownloadPdf,
+  onDownloadImage,
   onNewQuoteForCustomer,
   onUnassignFromCustomer,
   onTogglePinCustomer,
@@ -42,6 +45,7 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(
     null
   );
+  const [exportingImageId, setExportingImageId] = useState<string | null>(null);
 
   const quotesByCustomer = useMemo(() => {
     const map = new Map<string, Quotation[]>();
@@ -420,7 +424,27 @@ export const CustomerDirectory: React.FC<CustomerDirectoryProps> = ({
                             </button>
                             <button
                               type="button"
+                              onClick={() => {
+                                if (exportingImageId) return;
+                                setExportingImageId(quote.id);
+                                Promise.resolve(onDownloadImage(quote)).finally(
+                                  () =>
+                                    setExportingImageId((curr) =>
+                                      curr === quote.id ? null : curr
+                                    )
+                                );
+                              }}
+                              disabled={exportingImageId === quote.id}
+                              title="Download PNG Image"
+                              className="h-8 px-2.5 text-xs font-medium text-[#0F172A] bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-60 rounded transition-colors inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                            >
+                              <ImageDown className="w-3.5 h-3.5" />
+                              <span>{exportingImageId === quote.id ? '...' : 'Image'}</span>
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => onDownloadPdf(quote)}
+                              title="Download A4 PDF"
                               className="h-8 px-2.5 text-xs font-medium text-[#0F172A] bg-white border border-slate-200 hover:bg-slate-50 rounded transition-colors inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
                             >
                               <Download className="w-3.5 h-3.5" />

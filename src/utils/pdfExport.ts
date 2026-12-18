@@ -1,5 +1,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { DEFAULT_COMPANY_PROFILE } from '../data/defaults';
 import { CompanyProfile, Quotation } from '../types/quotation';
 import {
@@ -839,7 +841,7 @@ function extractPackageKw(quote: Quotation): string {
   return '';
 }
 
-export function buildPdfFilename(quote: Quotation): string {
+export function buildExportBaseFilename(quote: Quotation): string {
   const extractedKw = extractPackageKw(quote);
   const kwPart = sanitizeFilenameSegment(
     extractedKw || quote.quoteNumber || 'Quotation'
@@ -855,13 +857,21 @@ export function buildPdfFilename(quote: Quotation): string {
     .slice(0, 180)
     .replace(/^_+|_+$/g, '');
 
-  return `${joined || 'Quotation'}.pdf`;
+  return joined || 'Quotation';
 }
 
-export function downloadQuotationPdf(
+export function buildPdfFilename(quote: Quotation): string {
+  return `${buildExportBaseFilename(quote)}.pdf`;
+}
+
+export function buildImageFilename(quote: Quotation): string {
+  return `${buildExportBaseFilename(quote)}.png`;
+}
+
+function buildQuotationPdfDocument(
   quote: Quotation,
   companyProfile: CompanyProfile = DEFAULT_COMPANY_PROFILE
-): void {
+): JsPdfWithAutoTable | null {
   let finalDoc: JsPdfWithAutoTable | null = null;
 
   for (let i = 0; i < LAYOUT_PRESETS.length; i++) {
@@ -887,7 +897,122 @@ export function downloadQuotationPdf(
     );
   }
 
+  return finalDoc;
+}
+
+export function downloadQuotationPdf(
+  quote: Quotation,
+  companyProfile: CompanyProfile = DEFAULT_COMPANY_PROFILE
+): void {
+  const finalDoc = buildQuotationPdfDocument(quote, companyProfile);
   if (!finalDoc) return;
 
   finalDoc.save(buildPdfFilename(quote));
+}
+
+function triggerCanvasPngDownload(canvas: HTMLCanvasElement, filename: string): Promise<void> {
+  return new Promise((resolve) => {
+    const triggerFromUrl = (url: string, revoke: boolean) => {
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      if (revoke) {
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      resolve();
+    };
+
+    if (typeof canvas.toBlob === 'function') {
+      canvas.toBlob(
+        (blob) => {
+          if (blob) {
+            triggerFromUrl(URL.createObjectURL(blob), true);
+          } else {
+            triggerFromUrl(canvas.toDataURL('image/png'), false);
+          }
+        },
+        'image/png'
+      );
+    } else {
+      triggerFromUrl(canvas.toDataURL('image/png'), false);
+    }
+  });
+}
+
+export async function downloadQuotationImage(
+  quote: Quotation,
+  companyProfile: CompanyProfile = DEFAULT_COMPANY_PROFILE
+): Promise<void> {
+  const finalDoc = buildQuotationPdfDocument(quote, companyProfile);
+  if (!finalDoc) return;
+
+  pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+  const pdfBytes = new Uint8Array(finalDoc.output('arraybuffer'));
+  const loadingTask = pdfjsLib.getDocument({ data: pdfBytes });
+  const pdfDoc = await loadingTask.promise;
+
+  try {
+    const renderScale = 2.5;
+    const pageCanvases: HTMLCanvasElement[] = [];
+
+    for (let pageNumber = 1; pageNumber <= pdfDoc.numPages; pageNumber++) {
+      const page = await pdfDoc.getPage(pageNumber);
+      const viewport = page.getViewport({ scale: renderScale });
+      const pageCanvas = document.createElement('canvas');
+      pageCanvas.width = Math.ceil(viewport.width);
+      pageCanvas.height = Math.ceil(viewport.height);
+
+      const ctx = pageCanvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('Unable to initialize canvas context for image export.');
+      }
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
+
+      await page.render({
+        canvas: pageCanvas,
+        canvasContext: ctx,
+        viewport,
+      }).promise;
+
+      pageCanvases.push(pageCanvas);
+    }
+
+    if (pageCanvases.length === 0) return;
+
+    let outputCanvas: HTMLCanvasElement;
+    if (pageCanvases.length === 1) {
+      outputCanvas = pageCanvases[0];
+    } else {
+      const pageGap = 24;
+      const totalWidth = Math.max(...pageCanvases.map((c) => c.width));
+      const totalHeight =
+        pageCanvases.reduce((sum, c) => sum + c.height, 0) +
+        pageGap * (pageCanvases.length - 1);
+
+      outputCanvas = document.createElement('canvas');
+      outputCanvas.width = totalWidth;
+      outputCanvas.height = totalHeight;
+      const combinedCtx = outputCanvas.getContext('2d');
+      if (!combinedCtx) {
+        throw new Error('Unable to combine pages for image export.');
+      }
+      combinedCtx.fillStyle = '#FFFFFF';
+      combinedCtx.fillRect(0, 0, totalWidth, totalHeight);
+
+      let offsetY = 0;
+      for (const pageCanvas of pageCanvases) {
+        combinedCtx.drawImage(pageCanvas, 0, offsetY);
+        offsetY += pageCanvas.height + pageGap;
+      }
+    }
+
+    await triggerCanvasPngDownload(outputCanvas, buildImageFilename(quote));
+  } finally {
+    await loadingTask.destroy();
+  }
 }

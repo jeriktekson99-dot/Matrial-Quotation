@@ -48,7 +48,10 @@ import {
   getQuotationGroups,
   getTodayIsoDate,
 } from './utils/format';
-import { downloadQuotationPdf } from './utils/pdfExport';
+import {
+  downloadQuotationImage,
+  downloadQuotationPdf,
+} from './utils/pdfExport';
 
 function getReadableError(err: unknown, fallback: string): string {
   if (err && typeof err === 'object' && 'message' in err) {
@@ -306,7 +309,7 @@ export default function App() {
 
   const handleSaveQuotation = async (
     quote: Quotation,
-    shouldDownloadPdf: boolean,
+    exportFormat: 'none' | 'pdf' | 'image',
     assignToCustomer: boolean
   ): Promise<boolean> => {
     setDbError('');
@@ -430,8 +433,10 @@ export default function App() {
         createdAt: savedQuote.createdAt,
       });
 
-      if (shouldDownloadPdf) {
+      if (exportFormat === 'pdf') {
         downloadQuotationPdf(savedQuote, companyProfile);
+      } else if (exportFormat === 'image') {
+        await downloadQuotationImage(savedQuote, companyProfile);
       }
 
       return true;
@@ -897,6 +902,9 @@ export default function App() {
                 onDownloadPdf={(quote) =>
                   downloadQuotationPdf(quote, companyProfile)
                 }
+                onDownloadImage={(quote) =>
+                  downloadQuotationImage(quote, companyProfile)
+                }
                 onUpdateStatus={(id, status) =>
                   void handleUpdateQuotationStatus(id, status)
                 }
@@ -917,6 +925,9 @@ export default function App() {
                 onDuplicateQuotation={handleDuplicateQuotation}
                 onDownloadPdf={(quote) =>
                   downloadQuotationPdf(quote, companyProfile)
+                }
+                onDownloadImage={(quote) =>
+                  downloadQuotationImage(quote, companyProfile)
                 }
                 onNewQuoteForCustomer={handleNewQuoteForCustomer}
                 onUnassignFromCustomer={(quote) =>
