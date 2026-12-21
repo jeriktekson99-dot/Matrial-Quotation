@@ -16,11 +16,13 @@ import {
   AssignCustomerTarget,
   QuotationHistory,
 } from './components/QuotationHistory';
+import { ProjectCalendar } from './components/ProjectCalendar';
 import { DEFAULT_COMPANY_PROFILE } from './data/defaults';
 import { supabase } from './lib/supabase';
 import {
   clearAccountLocalCaches,
   createMaterial,
+  deleteCalendarEntry,
   deleteMaterial,
   deleteQuotation,
   fetchAllAppData,
@@ -30,11 +32,13 @@ import {
   updateMaterial,
   updateQuotationCustomerAssignment,
   updateQuotationStatus,
+  upsertCalendarEntry,
   upsertCustomer,
   upsertQuotation,
 } from './services/supabaseStore';
 import {
   AppView,
+  CalendarEntry,
   CompanyProfile,
   CustomerProfile,
   MaterialItem,
@@ -89,6 +93,7 @@ export default function App() {
   const [catalog, setCatalog] = useState<MaterialItem[]>([]);
   const [customers, setCustomers] = useState<CustomerProfile[]>([]);
   const [quotations, setQuotations] = useState<Quotation[]>([]);
+  const [calendarEntries, setCalendarEntries] = useState<CalendarEntry[]>([]);
   const [pinnedMaterialIds, setPinnedMaterialIds] = useState<string[]>([]);
 
   const [formState, setFormState] = useState<QuotationFormState>(() =>
@@ -103,6 +108,7 @@ export default function App() {
     setCatalog([]);
     setCustomers([]);
     setQuotations([]);
+    setCalendarEntries([]);
     setPinnedMaterialIds(readStoredPinnedIds(nextUserId));
     setFormState(createBlankFormState(generateNextQuoteNumber([])));
     setActiveView('builder');
@@ -120,6 +126,7 @@ export default function App() {
       setCustomers(data.customers);
       setCatalog(data.materials);
       setQuotations(data.quotations);
+      setCalendarEntries(data.calendarEntries);
       setPinnedMaterialIds(readStoredPinnedIds(expectedUserId));
       setFormState((prev) =>
         prev.id
@@ -430,6 +437,9 @@ export default function App() {
         taxRate: savedQuote.taxRate,
         notes: savedQuote.notes,
         status: savedQuote.status,
+        projectStartDate: savedQuote.projectStartDate ?? null,
+        projectStatus: savedQuote.projectStatus ?? 'in_progress',
+        completedAt: savedQuote.completedAt ?? null,
         createdAt: savedQuote.createdAt,
       });
 
@@ -596,6 +606,9 @@ export default function App() {
       taxRate: quote.taxRate,
       notes: quote.notes || '',
       status: quote.status,
+      projectStartDate: quote.projectStartDate ?? null,
+      projectStatus: quote.projectStatus ?? 'in_progress',
+      completedAt: quote.completedAt ?? null,
       createdAt: quote.createdAt,
     });
     setActiveView('builder');
@@ -701,6 +714,43 @@ export default function App() {
         setFormState((prev) => ({ ...prev, status: previousStatus }));
       }
       setDbError(getReadableError(err, 'Failed to update quotation status.'));
+    }
+  };
+
+  const handleSaveCalendarEntry = async (entry: CalendarEntry) => {
+    const previousEntries = calendarEntries;
+    setCalendarEntries((prev) => {
+      const exists = prev.some((e) => e.id === entry.id);
+      if (exists) {
+        return prev.map((e) => (e.id === entry.id ? entry : e));
+      }
+      return [...prev, entry];
+    });
+    setDbError('');
+    try {
+      const saved = await upsertCalendarEntry(entry);
+      setCalendarEntries((prev) =>
+        prev.some((e) => e.id === saved.id)
+          ? prev.map((e) => (e.id === saved.id ? saved : e))
+          : [...prev, saved]
+      );
+    } catch (err) {
+      setCalendarEntries(previousEntries);
+      setDbError(getReadableError(err, 'Failed to save calendar entry.'));
+      throw err;
+    }
+  };
+
+  const handleDeleteCalendarEntry = async (entryId: string) => {
+    const previousEntries = calendarEntries;
+    setCalendarEntries((prev) => prev.filter((e) => e.id !== entryId));
+    setDbError('');
+    try {
+      await deleteCalendarEntry(entryId);
+    } catch (err) {
+      setCalendarEntries(previousEntries);
+      setDbError(getReadableError(err, 'Failed to delete calendar entry.'));
+      throw err;
     }
   };
 
@@ -947,6 +997,16 @@ export default function App() {
                 onAddMaterial={(item) => void handleAddMaterial(item)}
                 onUpdateMaterial={(item) => void handleUpdateMaterial(item)}
                 onDeleteMaterial={(id) => void handleDeleteMaterial(id)}
+              />
+            )}
+
+            {activeView === 'calendar' && (
+              <ProjectCalendar
+                entries={calendarEntries}
+                quotations={quotations}
+                onOpenQuotation={handleOpenQuotation}
+                onSaveEntry={handleSaveCalendarEntry}
+                onDeleteEntry={handleDeleteCalendarEntry}
               />
             )}
           </>

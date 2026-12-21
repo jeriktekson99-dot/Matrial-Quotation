@@ -93,6 +93,9 @@ create table if not exists public.quotations (
   subtotal numeric(12, 2) not null default 0,
   tax_amount numeric(12, 2) not null default 0,
   grand_total numeric(12, 2) not null default 0,
+  project_start_date date,
+  project_status text not null default 'in_progress' check (project_status in ('in_progress', 'completed', 'pending')),
+  completed_at timestamptz,
   created_by uuid default auth.uid(),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -101,7 +104,10 @@ create table if not exists public.quotations (
 alter table public.quotations
   add column if not exists document_title text not null default '',
   add column if not exists created_by uuid default auth.uid(),
-  add column if not exists user_id uuid references auth.users(id) on delete cascade;
+  add column if not exists user_id uuid references auth.users(id) on delete cascade,
+  add column if not exists project_start_date date,
+  add column if not exists project_status text not null default 'in_progress',
+  add column if not exists completed_at timestamptz;
 
 alter table public.quotations
   alter column customer_name set default '';
@@ -126,6 +132,20 @@ create table if not exists public.quotation_items (
 
 alter table public.quotation_items
   add column if not exists user_id uuid references auth.users(id) on delete cascade;
+
+-- 5b. Manual Calendar Entries (strictly owned by user_id; decoupled from quotation creation dates)
+create table if not exists public.calendar_entries (
+  id text primary key,
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  title text not null,
+  entry_date date not null,
+  quotation_id text references public.quotations(id) on delete set null,
+  status text not null default 'in_progress' check (status in ('in_progress', 'completed')),
+  notes text not null default '',
+  completed_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
 
 -- 6. Safe Non-Destructive Backfill for Existing Rows
 -- Optional: set target_admin_id below to a specific admin UUID if multiple auth users exist.
@@ -238,9 +258,11 @@ create index if not exists idx_customers_user_updated on public.customers (user_
 create index if not exists idx_customers_user_pinned_updated on public.customers (user_id, is_pinned desc, pinned_at desc nulls last, updated_at desc);
 create index if not exists idx_materials_user_updated on public.materials (user_id, updated_at desc);
 create index if not exists idx_quotations_user_updated on public.quotations (user_id, updated_at desc);
+create index if not exists idx_quotations_user_project_start on public.quotations (user_id, project_start_date);
 create index if not exists idx_quotations_customer_id on public.quotations (customer_id);
 create index if not exists idx_quotation_items_quotation_id on public.quotation_items (quotation_id);
 create index if not exists idx_quotation_items_user_id on public.quotation_items (user_id);
+create index if not exists idx_calendar_entries_user_date on public.calendar_entries (user_id, entry_date);
 
 -- 8. Enable Row Level Security (RLS) on every table
 alter table public.company_settings enable row level security;
@@ -248,6 +270,7 @@ alter table public.customers enable row level security;
 alter table public.materials enable row level security;
 alter table public.quotations enable row level security;
 alter table public.quotation_items enable row level security;
+alter table public.calendar_entries enable row level security;
 
 -- Drop legacy permissive policies safely if present
 drop policy if exists "Authenticated staff access company_settings" on public.company_settings;
@@ -433,13 +456,58 @@ create policy "quotation_items_delete_own"
     )
   );
 
+-- calendar_entries RLS policies (strictly scoped to auth.uid() = user_id)
+drop policy if exists "calendar_entries_select_own" on public.calendar_entries;
+create policy "calendar_entries_select_own"
+  on public.calendar_entries for select
+  to authenticated
+  using (auth.uid() = user_id);
+
+drop policy if exists "calendar_entries_insert_own" on public.calendar_entries;
+create policy "calendar_entries_insert_own"
+  on public.calendar_entries for insert
+  to authenticated
+  with check (
+    auth.uid() = user_id
+    and (
+      quotation_id is null
+      or exists (
+        select 1 from public.quotations q
+        where q.id = quotation_id and q.user_id = auth.uid()
+      )
+    )
+  );
+
+drop policy if exists "calendar_entries_update_own" on public.calendar_entries;
+create policy "calendar_entries_update_own"
+  on public.calendar_entries for update
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (
+    auth.uid() = user_id
+    and (
+      quotation_id is null
+      or exists (
+        select 1 from public.quotations q
+        where q.id = quotation_id and q.user_id = auth.uid()
+      )
+    )
+  );
+
+drop policy if exists "calendar_entries_delete_own" on public.calendar_entries;
+create policy "calendar_entries_delete_own"
+  on public.calendar_entries for delete
+  to authenticated
+  using (auth.uid() = user_id);
+
 -- 9. Explicit privileges for authenticated role (revoke anonymous access)
 revoke all on table
   public.company_settings,
   public.customers,
   public.materials,
   public.quotations,
-  public.quotation_items
+  public.quotation_items,
+  public.calendar_entries
 from anon;
 
 grant usage on schema public to authenticated;
@@ -448,7 +516,8 @@ grant select, insert, update, delete on table
   public.customers,
   public.materials,
   public.quotations,
-  public.quotation_items
+  public.quotation_items,
+  public.calendar_entries
 to authenticated;
 
 -- Refresh Supabase API schema cache immediately

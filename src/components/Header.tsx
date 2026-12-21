@@ -25,6 +25,7 @@ const NAV_ITEMS: Array<{ id: AppView; label: string }> = [
   { id: 'history', label: 'Quotation History' },
   { id: 'customers', label: 'Customers' },
   { id: 'catalog', label: 'Material Catalog' },
+  { id: 'calendar', label: 'Calendar' },
 ];
 
 const ACCEPTED_LOGO_TYPES = new Set([

@@ -18,6 +18,7 @@ import {
   CompanyProfile,
   CustomerProfile,
   MaterialItem,
+  ProjectStatus,
   Quotation,
   QuotationCategoryGroup,
   QuotationLaborRow,
@@ -56,6 +57,9 @@ export interface QuotationFormState {
   taxRate: number;
   notes: string;
   status: QuotationStatus;
+  projectStartDate?: string | null;
+  projectStatus?: ProjectStatus;
+  completedAt?: string | null;
   createdAt?: string;
 }
 
@@ -458,6 +462,9 @@ export const QuotationBuilder: React.FC<QuotationBuilderProps> = ({
       subtotal: totals.subtotal,
       taxAmount: totals.taxAmount,
       grandTotal: totals.grandTotal,
+      projectStartDate: formState.projectStartDate ?? null,
+      projectStatus: formState.projectStatus ?? 'in_progress',
+      completedAt: formState.completedAt ?? null,
       createdAt: formState.createdAt || now,
       updatedAt: now,
     };

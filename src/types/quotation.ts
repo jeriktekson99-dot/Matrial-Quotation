@@ -1,6 +1,22 @@
-export type AppView = 'builder' | 'history' | 'customers' | 'catalog';
+export type AppView = 'builder' | 'history' | 'customers' | 'catalog' | 'calendar';
 
 export type QuotationStatus = 'Draft' | 'Sent' | 'Approved';
+
+export type ProjectStatus = 'in_progress' | 'completed' | 'pending';
+
+export type CalendarEntryStatus = 'in_progress' | 'completed';
+
+export interface CalendarEntry {
+  id: string;
+  title: string;
+  entryDate: string;
+  quotationId?: string | null;
+  status: CalendarEntryStatus;
+  notes: string;
+  completedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface CustomerProfile {
   id: string;
@@ -74,6 +90,9 @@ export interface Quotation {
   subtotal: number;
   taxAmount: number;
   grandTotal: number;
+  projectStartDate?: string | null;
+  projectStatus?: ProjectStatus;
+  completedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }

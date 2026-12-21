@@ -1,9 +1,12 @@
 import { DEFAULT_COMPANY_PROFILE } from '../data/defaults';
 import { supabase } from '../lib/supabase';
 import {
+  CalendarEntry,
+  CalendarEntryStatus,
   CompanyProfile,
   CustomerProfile,
   MaterialItem,
+  ProjectStatus,
   Quotation,
   QuotationCategoryGroup,
   QuotationLaborRow,
@@ -16,6 +19,8 @@ const LOGO_CACHE_PREFIX = 'quotation_portal_company_logo_v2:';
 const LEGACY_PINNED_MATERIALS_KEY = 'mqg_pinned_materials_v1';
 const PINNED_MATERIALS_PREFIX = 'mqg_pinned_materials_v2:';
 const PINNED_CUSTOMERS_PREFIX = 'mqg_pinned_customers_v1:';
+const PROJECT_TRACKING_PREFIX = 'mqg_project_tracking_v1:';
+const CALENDAR_ENTRIES_PREFIX = 'mqg_calendar_entries_v1:';
 
 export function getPinnedMaterialsStorageKey(userId: string): string {
   return `${PINNED_MATERIALS_PREFIX}${userId}`;
@@ -85,6 +90,75 @@ function saveCachedLogo(userId: string, logoUrl: string): void {
   }
 }
 
+function getProjectTrackingStorageKey(userId: string): string {
+  return `${PROJECT_TRACKING_PREFIX}${userId}`;
+}
+
+interface CachedProjectTracking {
+  projectStartDate: string | null;
+  projectStatus: ProjectStatus;
+  completedAt: string | null;
+}
+
+type ProjectTrackingCache = Record<string, CachedProjectTracking>;
+
+function loadCachedProjectTracking(userId: string): ProjectTrackingCache {
+  try {
+    const raw = localStorage.getItem(getProjectTrackingStorageKey(userId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as ProjectTrackingCache) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveCachedProjectTracking(
+  userId: string,
+  quotationId: string,
+  tracking: CachedProjectTracking
+): void {
+  try {
+    const current = loadCachedProjectTracking(userId);
+    current[quotationId] = tracking;
+    localStorage.setItem(
+      getProjectTrackingStorageKey(userId),
+      JSON.stringify(current)
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function getCalendarEntriesStorageKey(userId: string): string {
+  return `${CALENDAR_ENTRIES_PREFIX}${userId}`;
+}
+
+function loadCachedCalendarEntries(userId: string): CalendarEntry[] {
+  try {
+    const raw = localStorage.getItem(getCalendarEntriesStorageKey(userId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as CalendarEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCachedCalendarEntries(
+  userId: string,
+  entries: CalendarEntry[]
+): void {
+  try {
+    localStorage.setItem(
+      getCalendarEntriesStorageKey(userId),
+      JSON.stringify(entries)
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export function clearAccountLocalCaches(userId?: string): void {
   try {
     localStorage.removeItem(LEGACY_LOGO_CACHE_KEY);
@@ -93,6 +167,8 @@ export function clearAccountLocalCaches(userId?: string): void {
       localStorage.removeItem(getLogoStorageKey(userId));
       localStorage.removeItem(getPinnedMaterialsStorageKey(userId));
       localStorage.removeItem(getPinnedCustomersStorageKey(userId));
+      localStorage.removeItem(getProjectTrackingStorageKey(userId));
+      localStorage.removeItem(getCalendarEntriesStorageKey(userId));
     }
   } catch {
     // Ignore storage access errors
@@ -160,6 +236,22 @@ interface QuotationRow {
   subtotal: number | string;
   tax_amount: number | string;
   grand_total: number | string;
+  project_start_date?: string | null;
+  project_status?: ProjectStatus | null;
+  completed_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface CalendarEntryRow {
+  id: string;
+  user_id: string;
+  title: string;
+  entry_date: string;
+  quotation_id: string | null;
+  status: CalendarEntryStatus;
+  notes: string;
+  completed_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -253,11 +345,34 @@ function mapMaterialRow(row: MaterialRow): MaterialItem {
   };
 }
 
-function mapQuotationRow(row: QuotationRow): Quotation {
+function normalizeProjectStatus(value: unknown): ProjectStatus {
+  if (value === 'completed' || value === 'pending' || value === 'in_progress') {
+    return value;
+  }
+  return 'in_progress';
+}
+
+function mapQuotationRow(
+  row: QuotationRow,
+  cachedTrackingMap?: ProjectTrackingCache
+): Quotation {
   const groups = Array.isArray(row.groups) ? row.groups : [];
   const items = Array.isArray(row.items)
     ? row.items
     : groups.flatMap((g) => g.items || []);
+  const hasProjectColumns =
+    'project_status' in row || 'project_start_date' in row || 'completed_at' in row;
+  const cached = cachedTrackingMap?.[row.id];
+
+  const projectStartDate = hasProjectColumns
+    ? row.project_start_date ?? null
+    : cached?.projectStartDate ?? null;
+  const projectStatus = hasProjectColumns
+    ? normalizeProjectStatus(row.project_status)
+    : cached?.projectStatus ?? 'in_progress';
+  const completedAt = hasProjectColumns
+    ? row.completed_at ?? null
+    : cached?.completedAt ?? null;
 
   return {
     id: row.id,
@@ -281,9 +396,49 @@ function mapQuotationRow(row: QuotationRow): Quotation {
     subtotal: toNumeric(row.subtotal),
     taxAmount: toNumeric(row.tax_amount),
     grandTotal: toNumeric(row.grand_total),
+    projectStartDate,
+    projectStatus,
+    completedAt,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+function normalizeCalendarStatus(value: unknown): CalendarEntryStatus {
+  return value === 'completed' ? 'completed' : 'in_progress';
+}
+
+function mapCalendarEntryRow(row: CalendarEntryRow): CalendarEntry {
+  return {
+    id: row.id,
+    title: row.title ?? '',
+    entryDate: row.entry_date,
+    quotationId: row.quotation_id ?? null,
+    status: normalizeCalendarStatus(row.status),
+    notes: row.notes ?? '',
+    completedAt: row.completed_at ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function isMissingCalendarTableError(err: unknown): boolean {
+  const msg =
+    err && typeof err === 'object' && 'message' in err
+      ? String((err as { message?: unknown }).message || '').toLowerCase()
+      : '';
+  const code =
+    err && typeof err === 'object' && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  return (
+    code === '42P01' ||
+    code === 'PGRST205' ||
+    (msg.includes('calendar_entries') &&
+      (msg.includes('does not exist') ||
+        msg.includes('schema cache') ||
+        msg.includes('not found')))
+  );
 }
 
 function isMissingPinColumnError(err: unknown): boolean {
@@ -301,6 +456,23 @@ function isMissingPinColumnError(err: unknown): boolean {
   );
 }
 
+function isMissingProjectColumnError(err: unknown): boolean {
+  const msg =
+    err && typeof err === 'object' && 'message' in err
+      ? String((err as { message?: unknown }).message || '').toLowerCase()
+      : '';
+  const code =
+    err && typeof err === 'object' && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  return (
+    (code === 'PGRST204' || code === '42703' || msg.includes('schema cache')) &&
+    (msg.includes('project_start_date') ||
+      msg.includes('project_status') ||
+      msg.includes('completed_at'))
+  );
+}
+
 function formatSupabaseError(err: unknown): Error {
   const msg =
     err && typeof err === 'object' && 'message' in err
@@ -313,8 +485,8 @@ function formatSupabaseError(err: unknown): Error {
   if (
     code === '42703' ||
     code === 'PGRST204' ||
-    /column\s+[\w.]*(user_id|is_pinned|pinned_at)\s+does\s+not\s+exist/i.test(msg) ||
-    /could\s+not\s+find\s+the\s+['"]?(user_id|is_pinned|pinned_at)['"]?\s+column/i.test(msg) ||
+    /column\s+[\w.]*(user_id|is_pinned|pinned_at|project_start_date|project_status|completed_at)\s+does\s+not\s+exist/i.test(msg) ||
+    /could\s+not\s+find\s+the\s+['"]?(user_id|is_pinned|pinned_at|project_start_date|project_status|completed_at)['"]?\s+column/i.test(msg) ||
     /relation\s+["']?public\.quotation_items["']?\s+does\s+not\s+exist/i.test(msg)
   ) {
     return new Error(
@@ -330,6 +502,7 @@ export async function fetchAllAppData(expectedUserId?: string): Promise<{
   customers: CustomerProfile[];
   materials: MaterialItem[];
   quotations: Quotation[];
+  calendarEntries: CalendarEntry[];
 }> {
   const client = requireClient();
   const userId = await requireAuthenticatedUserId();
@@ -338,41 +511,61 @@ export async function fetchAllAppData(expectedUserId?: string): Promise<{
     throw new Error('Active account changed before data fetch completed.');
   }
 
-  const [settingsRes, customersRes, materialsRes, quotationsRes] = await Promise.all([
-    client
-      .from('company_settings')
-      .select('*')
-      .eq('user_id', userId)
-      .maybeSingle<CompanySettingsRow>(),
-    client
-      .from('customers')
-      .select('*')
-      .eq('user_id', userId)
-      .order('updated_at', { ascending: false })
-      .returns<CustomerRow[]>(),
-    client
-      .from('materials')
-      .select('*')
-      .eq('user_id', userId)
-      .order('updated_at', { ascending: false })
-      .returns<MaterialRow[]>(),
-    client
-      .from('quotations')
-      .select('*')
-      .eq('user_id', userId)
-      .order('updated_at', { ascending: false })
-      .returns<QuotationRow[]>(),
-  ]);
+  const [settingsRes, customersRes, materialsRes, quotationsRes, calendarRes] =
+    await Promise.all([
+      client
+        .from('company_settings')
+        .select('*')
+        .eq('user_id', userId)
+        .maybeSingle<CompanySettingsRow>(),
+      client
+        .from('customers')
+        .select('*')
+        .eq('user_id', userId)
+        .order('updated_at', { ascending: false })
+        .returns<CustomerRow[]>(),
+      client
+        .from('materials')
+        .select('*')
+        .eq('user_id', userId)
+        .order('updated_at', { ascending: false })
+        .returns<MaterialRow[]>(),
+      client
+        .from('quotations')
+        .select('*')
+        .eq('user_id', userId)
+        .order('updated_at', { ascending: false })
+        .returns<QuotationRow[]>(),
+      client
+        .from('calendar_entries')
+        .select('*')
+        .eq('user_id', userId)
+        .order('entry_date', { ascending: true })
+        .returns<CalendarEntryRow[]>(),
+    ]);
 
   if (settingsRes.error) throw formatSupabaseError(settingsRes.error);
   if (customersRes.error) throw formatSupabaseError(customersRes.error);
   if (materialsRes.error) throw formatSupabaseError(materialsRes.error);
   if (quotationsRes.error) throw formatSupabaseError(quotationsRes.error);
 
+  let calendarEntries: CalendarEntry[];
+  if (calendarRes.error) {
+    if (isMissingCalendarTableError(calendarRes.error)) {
+      calendarEntries = loadCachedCalendarEntries(userId);
+    } else {
+      throw formatSupabaseError(calendarRes.error);
+    }
+  } else {
+    calendarEntries = (calendarRes.data || []).map(mapCalendarEntryRow);
+    saveCachedCalendarEntries(userId, calendarEntries);
+  }
+
   const companyProfile = settingsRes.data
     ? mapCompanyRow(settingsRes.data, userId)
     : { ...DEFAULT_COMPANY_PROFILE, logoUrl: '' };
   const cachedPins = loadCachedCustomerPins(userId);
+  const cachedProjectTracking = loadCachedProjectTracking(userId);
 
   return {
     userId,
@@ -381,7 +574,10 @@ export async function fetchAllAppData(expectedUserId?: string): Promise<{
       mapCustomerRow(row, cachedPins)
     ),
     materials: (materialsRes.data || []).map(mapMaterialRow),
-    quotations: (quotationsRes.data || []).map(mapQuotationRow),
+    quotations: (quotationsRes.data || []).map((row) =>
+      mapQuotationRow(row, cachedProjectTracking)
+    ),
+    calendarEntries,
   };
 }
 
@@ -594,42 +790,72 @@ export async function deleteMaterial(id: string): Promise<void> {
 export async function upsertQuotation(quote: Quotation): Promise<Quotation> {
   const client = requireClient();
   const userId = await requireAuthenticatedUserId();
-  const { data, error } = await client
+  const basePayload = {
+    id: quote.id,
+    user_id: userId,
+    quote_number: quote.quoteNumber,
+    document_title: quote.documentTitle,
+    issue_date: quote.issueDate,
+    customer_id: quote.customerId || null,
+    customer_name: quote.customerName ?? '',
+    customer_email: quote.customerEmail ?? '',
+    customer_phone: quote.customerPhone ?? '',
+    customer_company: quote.customerCompany ?? '',
+    delivery_address: quote.deliveryAddress ?? '',
+    groups: quote.groups,
+    items: quote.items,
+    labor: quote.labor ?? null,
+    delivery_fee: quote.deliveryFee,
+    discount: quote.discount,
+    tax_rate: quote.taxRate,
+    notes: quote.notes,
+    status: quote.status,
+    subtotal: quote.subtotal,
+    tax_amount: quote.taxAmount,
+    grand_total: quote.grandTotal,
+    created_by: userId,
+    created_at: quote.createdAt,
+    updated_at: quote.updatedAt,
+  };
+
+  const tracking: CachedProjectTracking = {
+    projectStartDate: quote.projectStartDate ?? null,
+    projectStatus: normalizeProjectStatus(quote.projectStatus),
+    completedAt:
+      quote.projectStatus === 'completed' ? quote.completedAt ?? null : null,
+  };
+
+  let data: QuotationRow;
+  const { data: savedRow, error } = await client
     .from('quotations')
     .upsert(
       {
-        id: quote.id,
-        user_id: userId,
-        quote_number: quote.quoteNumber,
-        document_title: quote.documentTitle,
-        issue_date: quote.issueDate,
-        customer_id: quote.customerId || null,
-        customer_name: quote.customerName ?? '',
-        customer_email: quote.customerEmail ?? '',
-        customer_phone: quote.customerPhone ?? '',
-        customer_company: quote.customerCompany ?? '',
-        delivery_address: quote.deliveryAddress ?? '',
-        groups: quote.groups,
-        items: quote.items,
-        labor: quote.labor ?? null,
-        delivery_fee: quote.deliveryFee,
-        discount: quote.discount,
-        tax_rate: quote.taxRate,
-        notes: quote.notes,
-        status: quote.status,
-        subtotal: quote.subtotal,
-        tax_amount: quote.taxAmount,
-        grand_total: quote.grandTotal,
-        created_by: userId,
-        created_at: quote.createdAt,
-        updated_at: quote.updatedAt,
+        ...basePayload,
+        project_start_date: tracking.projectStartDate,
+        project_status: tracking.projectStatus,
+        completed_at: tracking.completedAt,
       },
       { onConflict: 'id' }
     )
     .select('*')
     .single<QuotationRow>();
 
-  if (error) throw error;
+  if (error) {
+    if (isMissingProjectColumnError(error)) {
+      saveCachedProjectTracking(userId, quote.id, tracking);
+      const fallback = await client
+        .from('quotations')
+        .upsert(basePayload, { onConflict: 'id' })
+        .select('*')
+        .single<QuotationRow>();
+      if (fallback.error) throw formatSupabaseError(fallback.error);
+      data = fallback.data;
+    } else {
+      throw formatSupabaseError(error);
+    }
+  } else {
+    data = savedRow;
+  }
 
   // Sync normalized child rows under quotation_items (RLS enforced by user_id and parent quotation_id)
   const { error: clearItemsError } = await client
@@ -664,7 +890,7 @@ export async function upsertQuotation(quote: Quotation): Promise<Quotation> {
     if (insertItemsError) throw insertItemsError;
   }
 
-  return mapQuotationRow(data);
+  return mapQuotationRow(data, { [quote.id]: tracking });
 }
 
 export async function updateQuotationStatus(
@@ -699,6 +925,65 @@ export async function updateQuotationCustomerAssignment(
   if (error) throw error;
 }
 
+export async function updateQuotationProjectTracking(
+  id: string,
+  tracking: {
+    projectStartDate: string | null;
+    projectStatus: ProjectStatus;
+    completedAt: string | null;
+  },
+  updatedAt: string
+): Promise<Quotation> {
+  const client = requireClient();
+  const userId = await requireAuthenticatedUserId();
+  const normalized: CachedProjectTracking = {
+    projectStartDate: tracking.projectStartDate ?? null,
+    projectStatus: normalizeProjectStatus(tracking.projectStatus),
+    completedAt:
+      tracking.projectStatus === 'completed' ? tracking.completedAt ?? null : null,
+  };
+
+  const { data, error } = await client
+    .from('quotations')
+    .update({
+      project_start_date: normalized.projectStartDate,
+      project_status: normalized.projectStatus,
+      completed_at: normalized.completedAt,
+      updated_at: updatedAt,
+    })
+    .eq('id', id)
+    .eq('user_id', userId)
+    .select('*')
+    .single<QuotationRow>();
+
+  if (error) {
+    if (isMissingProjectColumnError(error)) {
+      saveCachedProjectTracking(userId, id, normalized);
+      const existing = await client
+        .from('quotations')
+        .select('*')
+        .eq('id', id)
+        .eq('user_id', userId)
+        .single<QuotationRow>();
+      if (existing.error) throw formatSupabaseError(existing.error);
+      return {
+        ...mapQuotationRow(existing.data),
+        projectStartDate: normalized.projectStartDate,
+        projectStatus: normalized.projectStatus,
+        completedAt: normalized.completedAt,
+      };
+    }
+    throw formatSupabaseError(error);
+  }
+
+  saveCachedProjectTracking(userId, id, {
+    projectStartDate: data.project_start_date ?? null,
+    projectStatus: normalizeProjectStatus(data.project_status),
+    completedAt: data.completed_at ?? null,
+  });
+  return mapQuotationRow(data);
+}
+
 export async function deleteQuotation(id: string): Promise<void> {
   const client = requireClient();
   const userId = await requireAuthenticatedUserId();
@@ -708,4 +993,90 @@ export async function deleteQuotation(id: string): Promise<void> {
     .eq('id', id)
     .eq('user_id', userId);
   if (error) throw error;
+}
+
+export async function upsertCalendarEntry(
+  entry: CalendarEntry
+): Promise<CalendarEntry> {
+  const client = requireClient();
+  const userId = await requireAuthenticatedUserId();
+  const normalized: CalendarEntry = {
+    id: entry.id,
+    title: entry.title.trim(),
+    entryDate: entry.entryDate,
+    quotationId: entry.quotationId || null,
+    status: normalizeCalendarStatus(entry.status),
+    notes: entry.notes ?? '',
+    completedAt: entry.status === 'completed' ? entry.completedAt ?? null : null,
+    createdAt: entry.createdAt,
+    updatedAt: entry.updatedAt,
+  };
+
+  const { data, error } = await client
+    .from('calendar_entries')
+    .upsert(
+      {
+        id: normalized.id,
+        user_id: userId,
+        title: normalized.title,
+        entry_date: normalized.entryDate,
+        quotation_id: normalized.quotationId,
+        status: normalized.status,
+        notes: normalized.notes,
+        completed_at: normalized.completedAt,
+        created_at: normalized.createdAt,
+        updated_at: normalized.updatedAt,
+      },
+      { onConflict: 'id' }
+    )
+    .select('*')
+    .single<CalendarEntryRow>();
+
+  if (error) {
+    if (isMissingCalendarTableError(error)) {
+      const current = loadCachedCalendarEntries(userId);
+      const next = current.some((e) => e.id === normalized.id)
+        ? current.map((e) => (e.id === normalized.id ? normalized : e))
+        : [...current, normalized];
+      saveCachedCalendarEntries(userId, next);
+      return normalized;
+    }
+    throw formatSupabaseError(error);
+  }
+
+  const saved = mapCalendarEntryRow(data);
+  const current = loadCachedCalendarEntries(userId);
+  const next = current.some((e) => e.id === saved.id)
+    ? current.map((e) => (e.id === saved.id ? saved : e))
+    : [...current, saved];
+  saveCachedCalendarEntries(userId, next);
+  return saved;
+}
+
+export async function deleteCalendarEntry(id: string): Promise<void> {
+  const client = requireClient();
+  const userId = await requireAuthenticatedUserId();
+  const { error } = await client
+    .from('calendar_entries')
+    .delete()
+    .eq('id', id)
+    .eq('user_id', userId);
+
+  if (error) {
+    if (isMissingCalendarTableError(error)) {
+      const current = loadCachedCalendarEntries(userId);
+      saveCachedCalendarEntries(
+        userId,
+        current.filter((e) => e.id !== id)
+      );
+      return;
+    }
+    throw formatSupabaseError(error);
+  }
+
+  const current = loadCachedCalendarEntries(userId);
+  saveCachedCalendarEntries(
+    userId,
+    current.filter((e) => e.id !== id)
+  );
 }
