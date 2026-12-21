@@ -1004,7 +1004,7 @@ export default function App() {
               <ProjectCalendar
                 entries={calendarEntries}
                 quotations={quotations}
-                onOpenQuotation={handleOpenQuotation}
+                companyProfile={companyProfile}
                 onSaveEntry={handleSaveCalendarEntry}
                 onDeleteEntry={handleDeleteCalendarEntry}
               />

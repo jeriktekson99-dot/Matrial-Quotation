@@ -1016,3 +1016,36 @@ export async function downloadQuotationImage(
     await loadingTask.destroy();
   }
 }
+
+export interface OpenPdfResult {
+  opened: boolean;
+  filename: string;
+  fallbackUrl?: string;
+}
+
+export function openQuotationPdfInNewTab(
+  quote: Quotation,
+  companyProfile: CompanyProfile = DEFAULT_COMPANY_PROFILE
+): OpenPdfResult | null {
+  const finalDoc = buildQuotationPdfDocument(quote, companyProfile);
+  if (!finalDoc) return null;
+
+  const filename = buildPdfFilename(quote);
+  if (typeof finalDoc.setProperties === 'function') {
+    finalDoc.setProperties({ title: filename });
+  }
+
+  const pdfBlob = new Blob([finalDoc.output('arraybuffer')], {
+    type: 'application/pdf',
+  });
+  const blobUrl = URL.createObjectURL(pdfBlob);
+  const newWindow = window.open(blobUrl, '_blank', 'noopener,noreferrer');
+
+  if (newWindow) {
+    // Keep the object URL alive long enough for the native PDF viewer to finish loading
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+    return { opened: true, filename };
+  }
+
+  return { opened: false, filename, fallbackUrl: blobUrl };
+}

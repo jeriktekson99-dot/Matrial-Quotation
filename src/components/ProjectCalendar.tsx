@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Calendar as CalendarIcon,
@@ -15,14 +15,16 @@ import {
 import {
   CalendarEntry,
   CalendarEntryStatus,
+  CompanyProfile,
   Quotation,
 } from '../types/quotation';
 import { createUid, formatDisplayDate, getTodayIsoDate } from '../utils/format';
+import { openQuotationPdfInNewTab } from '../utils/pdfExport';
 
 interface ProjectCalendarProps {
   entries: CalendarEntry[];
   quotations: Quotation[];
-  onOpenQuotation: (quote: Quotation) => void;
+  companyProfile: CompanyProfile;
   onSaveEntry: (entry: CalendarEntry) => Promise<void>;
   onDeleteEntry: (entryId: string) => Promise<void>;
 }
@@ -242,7 +244,7 @@ function formatQuoteOptionLabel(quote: Quotation): string {
 export const ProjectCalendar: React.FC<ProjectCalendarProps> = ({
   entries,
   quotations,
-  onOpenQuotation,
+  companyProfile,
   onSaveEntry,
   onDeleteEntry,
 }) => {
@@ -255,6 +257,17 @@ export const ProjectCalendar: React.FC<ProjectCalendarProps> = ({
   const viewMonth = viewDate.getMonth();
   const [selectedDateIso, setSelectedDateIso] = useState<string>(todayIso);
   const [filter, setFilter] = useState<CalendarFilter>('all');
+
+  // Drag-and-Drop Reschedule & Toast State
+  const [draggedEntryId, setDraggedEntryId] = useState<string | null>(null);
+  const [dragOverDateIso, setDragOverDateIso] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState('');
+  const [toastLink, setToastLink] = useState<{ url: string; label: string } | null>(
+    null
+  );
+  const toastTimerRef = useRef<number | null>(null);
+  const fallbackBlobUrlRef = useRef<string | null>(null);
+  const fallbackRevokeTimerRef = useRef<number | null>(null);
 
   // Add Entry Modal State
   const [isAddOpen, setIsAddOpen] = useState(false);
@@ -269,6 +282,7 @@ export const ProjectCalendar: React.FC<ProjectCalendarProps> = ({
 
   // Detail / Edit Modal State
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
+  const [rescheduleDate, setRescheduleDate] = useState<string>('');
   const [editDraft, setEditDraft] = useState<EntryDraft>({
     entryDate: todayIso,
     title: '',
@@ -279,6 +293,86 @@ export const ProjectCalendar: React.FC<ProjectCalendarProps> = ({
   const [editError, setEditError] = useState('');
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const revokeFallbackBlobUrl = () => {
+    if (fallbackRevokeTimerRef.current !== null) {
+      window.clearTimeout(fallbackRevokeTimerRef.current);
+      fallbackRevokeTimerRef.current = null;
+    }
+    if (fallbackBlobUrlRef.current) {
+      URL.revokeObjectURL(fallbackBlobUrlRef.current);
+      fallbackBlobUrlRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      revokeFallbackBlobUrl();
+    };
+  }, []);
+
+  const dismissToast = () => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToastMessage('');
+    setToastLink(null);
+    revokeFallbackBlobUrl();
+  };
+
+  const showToast = (
+    message: string,
+    options?: {
+      link?: { url: string; label: string };
+      durationMs?: number;
+    }
+  ) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    if (!options?.link) {
+      revokeFallbackBlobUrl();
+    }
+    setToastMessage(message);
+    setToastLink(options?.link ?? null);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage('');
+      setToastLink(null);
+      toastTimerRef.current = null;
+      if (options?.link) {
+        // Keep the URL valid for a brief moment after toast auto-dismiss
+        fallbackRevokeTimerRef.current = window.setTimeout(() => {
+          revokeFallbackBlobUrl();
+        }, 15_000);
+      }
+    }, options?.durationMs ?? 3500);
+  };
+
+  const handleOpenQuoteInNewTab = (quote: Quotation) => {
+    const result = openQuotationPdfInNewTab(quote, companyProfile);
+    if (!result) {
+      showToast('Unable to generate PDF for this quotation.');
+      return;
+    }
+    if (!result.opened && result.fallbackUrl) {
+      revokeFallbackBlobUrl();
+      fallbackBlobUrlRef.current = result.fallbackUrl;
+      fallbackRevokeTimerRef.current = window.setTimeout(() => {
+        revokeFallbackBlobUrl();
+      }, 60_000);
+      showToast(
+        `Pop-up blocked for ${result.filename}. Use the link to open it.`,
+        {
+          link: { url: result.fallbackUrl, label: 'Open PDF' },
+          durationMs: 12_000,
+        }
+      );
+    }
+  };
 
   const quotationMap = useMemo(() => {
     const map = new Map<string, Quotation>();
@@ -499,6 +593,7 @@ export const ProjectCalendar: React.FC<ProjectCalendarProps> = ({
 
   const openEntryModal = (info: ComputedEntryInfo) => {
     setSelectedEntryId(info.entry.id);
+    setRescheduleDate(info.entry.entryDate);
     setEditDraft({
       entryDate: info.entry.entryDate,
       title: info.entry.title,
@@ -512,8 +607,51 @@ export const ProjectCalendar: React.FC<ProjectCalendarProps> = ({
 
   const closeEntryModal = () => {
     setSelectedEntryId(null);
+    setRescheduleDate('');
     setIsConfirmingDelete(false);
     setEditError('');
+  };
+
+  const handleRescheduleEntry = async (
+    entryId: string,
+    targetDateIso: string,
+    source: 'modal' | 'drag'
+  ) => {
+    if (!targetDateIso || !parseIsoDateLocal(targetDateIso) || isSubmitting) return;
+    const targetEntry = entries.find((e) => e.id === entryId);
+    if (!targetEntry || targetEntry.entryDate === targetDateIso) return;
+
+    const updated: CalendarEntry = {
+      ...targetEntry,
+      entryDate: targetDateIso,
+      updatedAt: new Date().toISOString(),
+    };
+
+    setIsSubmitting(true);
+    if (source === 'modal') setEditError('');
+    try {
+      await onSaveEntry(updated);
+      const parsed = parseIsoDateLocal(targetDateIso);
+      if (parsed) {
+        setViewDate(new Date(parsed.getFullYear(), parsed.getMonth(), 1));
+      }
+      setSelectedDateIso(targetDateIso);
+      if (selectedEntryId === entryId) {
+        setRescheduleDate(targetDateIso);
+        setEditDraft((prev) => ({ ...prev, entryDate: targetDateIso }));
+      }
+      showToast(
+        `Rescheduled "${targetEntry.title}" to ${formatDisplayDate(targetDateIso)}.`
+      );
+    } catch {
+      if (source === 'modal') {
+        setEditError('Failed to reschedule entry. Please try again.');
+      } else {
+        showToast('Failed to reschedule entry. Please try again.');
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleSelectDate = (dateIso: string, inCurrentMonth: boolean) => {
@@ -623,6 +761,12 @@ export const ProjectCalendar: React.FC<ProjectCalendarProps> = ({
         setViewDate(new Date(parsed.getFullYear(), parsed.getMonth(), 1));
       }
       setSelectedDateIso(updated.entryDate);
+      setRescheduleDate(updated.entryDate);
+      if (updated.entryDate !== selectedInfo.entry.entryDate) {
+        showToast(
+          `Rescheduled "${updated.title}" to ${formatDisplayDate(updated.entryDate)}.`
+        );
+      }
     } catch {
       setEditError('Failed to update calendar entry. Please try again.');
     } finally {
@@ -756,6 +900,7 @@ export const ProjectCalendar: React.FC<ProjectCalendarProps> = ({
               {calendarCells.map((cell, idx) => {
                 const isToday = cell.dateIso === todayIso;
                 const isSelected = cell.dateIso === selectedDateIso;
+                const isDropTarget = dragOverDateIso === cell.dateIso && Boolean(draggedEntryId);
                 const cellEntries = entriesByDate.get(cell.dateIso) || [];
                 const activeCount = activeByDate.get(cell.dateIso) || 0;
                 const isFirstRow = idx < 7;
@@ -776,14 +921,41 @@ export const ProjectCalendar: React.FC<ProjectCalendarProps> = ({
                         handleSelectDate(cell.dateIso, cell.inCurrentMonth);
                       }
                     }}
+                    onDragOver={(e) => {
+                      if (!draggedEntryId) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dragOverDateIso !== cell.dateIso) {
+                        setDragOverDateIso(cell.dateIso);
+                      }
+                    }}
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                        if (dragOverDateIso === cell.dateIso) {
+                          setDragOverDateIso(null);
+                        }
+                      }
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const droppedId =
+                        e.dataTransfer.getData('text/plain') || draggedEntryId;
+                      setDragOverDateIso(null);
+                      setDraggedEntryId(null);
+                      if (droppedId) {
+                        void handleRescheduleEntry(droppedId, cell.dateIso, 'drag');
+                      }
+                    }}
                     className={`group min-h-[118px] p-2 flex flex-col gap-1.5 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#2563EB]/40 ${
                       !isFirstRow ? 'border-t border-slate-200' : ''
                     } ${
-                      isSelected
-                        ? 'bg-blue-50/40 ring-2 ring-inset ring-[#2563EB]/60'
-                        : cell.inCurrentMonth
-                          ? 'bg-white hover:bg-[#F8FAFC]'
-                          : 'bg-[#F8FAFC]/70 hover:bg-slate-100/70'
+                      isDropTarget
+                        ? 'bg-blue-50 ring-2 ring-inset ring-[#2563EB]'
+                        : isSelected
+                          ? 'bg-blue-50/40 ring-2 ring-inset ring-[#2563EB]/60'
+                          : cell.inCurrentMonth
+                            ? 'bg-white hover:bg-[#F8FAFC]'
+                            : 'bg-[#F8FAFC]/70 hover:bg-slate-100/70'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
@@ -828,39 +1000,52 @@ export const ProjectCalendar: React.FC<ProjectCalendarProps> = ({
                     </div>
 
                     <div className="space-y-1">
-                      {cellEntries.map((info) => (
-                        <button
-                          key={info.entry.id}
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedDateIso(cell.dateIso);
-                            openEntryModal(info);
-                          }}
-                          title={`${info.entry.title} — ${info.badgeText}`}
-                          className={`w-full text-left px-2 py-1 rounded border text-[11px] leading-tight transition-colors cursor-pointer ${getPillClasses(
-                            info.level
-                          )}`}
-                        >
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            {info.level === 'completed' ? (
-                              <Check className="w-3 h-3 shrink-0 text-emerald-600" />
-                            ) : (
-                              <span
-                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${getDotClasses(
-                                  info.level
-                                )}`}
-                              />
-                            )}
-                            <span className="font-medium truncate">
-                              {info.entry.title}
-                            </span>
-                          </div>
-                          <div className="text-[10px] opacity-85 mt-0.5 pl-3 tabular-nums truncate">
-                            {info.badgeText}
-                          </div>
-                        </button>
-                      ))}
+                      {cellEntries.map((info) => {
+                        const isDragging = draggedEntryId === info.entry.id;
+                        return (
+                          <button
+                            key={info.entry.id}
+                            type="button"
+                            draggable
+                            onDragStart={(e) => {
+                              setDraggedEntryId(info.entry.id);
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('text/plain', info.entry.id);
+                            }}
+                            onDragEnd={() => {
+                              setDraggedEntryId(null);
+                              setDragOverDateIso(null);
+                            }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedDateIso(cell.dateIso);
+                              openEntryModal(info);
+                            }}
+                            title={`${info.entry.title} — ${info.badgeText} (drag to reschedule)`}
+                            className={`w-full text-left px-2 py-1 rounded border text-[11px] leading-tight transition-colors cursor-grab active:cursor-grabbing ${
+                              isDragging ? 'opacity-50' : ''
+                            } ${getPillClasses(info.level)}`}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {info.level === 'completed' ? (
+                                <Check className="w-3 h-3 shrink-0 text-emerald-600" />
+                              ) : (
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${getDotClasses(
+                                    info.level
+                                  )}`}
+                                />
+                              )}
+                              <span className="font-medium truncate">
+                                {info.entry.title}
+                              </span>
+                            </div>
+                            <div className="text-[10px] opacity-85 mt-0.5 pl-3 tabular-nums truncate">
+                              {info.badgeText}
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 );
@@ -1162,7 +1347,7 @@ export const ProjectCalendar: React.FC<ProjectCalendarProps> = ({
         >
           <form
             onSubmit={(e) => void handleUpdateEntry(e)}
-            className="bg-white border border-slate-200 rounded-lg max-w-md w-full p-6 space-y-4"
+            className="bg-white border border-slate-200 rounded-lg max-w-md w-full max-h-[90vh] overflow-y-auto p-6 space-y-4"
           >
             <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200">
               <div className="min-w-0">
@@ -1225,6 +1410,48 @@ export const ProjectCalendar: React.FC<ProjectCalendarProps> = ({
               </div>
             )}
 
+            {/* Reschedule Control */}
+            <div className="bg-[#F8FAFC] border border-slate-200 rounded-md p-3 space-y-2">
+              <label
+                htmlFor="reschedule-entry-date"
+                className="block text-xs font-medium text-slate-700"
+              >
+                Reschedule Date
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="reschedule-entry-date"
+                  type="date"
+                  value={rescheduleDate}
+                  onChange={(e) => {
+                    const nextDate = e.target.value;
+                    setRescheduleDate(nextDate);
+                    setEditDraft((prev) => ({ ...prev, entryDate: nextDate }));
+                  }}
+                  className="flex-1 h-9 px-3 text-sm bg-white border border-slate-200 rounded-md text-[#0F172A] tabular-nums focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20"
+                />
+                <button
+                  type="button"
+                  disabled={
+                    isSubmitting ||
+                    !rescheduleDate ||
+                    !parseIsoDateLocal(rescheduleDate) ||
+                    rescheduleDate === selectedInfo.entry.entryDate
+                  }
+                  onClick={() =>
+                    void handleRescheduleEntry(
+                      selectedInfo.entry.id,
+                      rescheduleDate,
+                      'modal'
+                    )
+                  }
+                  className="h-9 px-3 text-xs font-medium text-[#0F172A] bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-50 rounded-md transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  Save New Date
+                </button>
+              </div>
+            </div>
+
             <div className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -1238,12 +1465,14 @@ export const ProjectCalendar: React.FC<ProjectCalendarProps> = ({
                     id="edit-entry-date"
                     type="date"
                     value={editDraft.entryDate}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const nextDate = e.target.value;
                       setEditDraft((prev) => ({
                         ...prev,
-                        entryDate: e.target.value,
-                      }))
-                    }
+                        entryDate: nextDate,
+                      }));
+                      setRescheduleDate(nextDate);
+                    }}
                     className="w-full h-9 px-3 text-sm bg-white border border-slate-200 rounded-md text-[#0F172A] tabular-nums focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20"
                   />
                 </div>
@@ -1339,20 +1568,33 @@ export const ProjectCalendar: React.FC<ProjectCalendarProps> = ({
             {/* Save & Quick Actions */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200">
               <div className="flex flex-wrap items-center gap-2">
-                {selectedInfo.linkedQuote && (
+                {selectedInfo.linkedQuote ? (
                   <button
                     type="button"
                     onClick={() => {
                       const target = selectedInfo.linkedQuote;
                       if (!target) return;
-                      closeEntryModal();
-                      onOpenQuotation(target);
+                      handleOpenQuoteInNewTab(target);
                     }}
                     className="h-9 px-3 text-xs font-medium text-[#0F172A] bg-white border border-slate-200 hover:bg-[#F8FAFC] rounded-md transition-colors inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                     <span>Open Quote</span>
                   </button>
+                ) : (
+                  <div className="inline-flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled
+                      className="h-9 px-3 text-xs font-medium text-slate-400 bg-slate-50 border border-slate-200 rounded-md inline-flex items-center gap-1.5 cursor-not-allowed"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Open Quote</span>
+                    </button>
+                    <span className="text-[11px] text-slate-400">
+                      No quotation linked
+                    </span>
+                  </div>
                 )}
 
                 {isConfirmingDelete ? (
@@ -1421,6 +1663,36 @@ export const ProjectCalendar: React.FC<ProjectCalendarProps> = ({
               </div>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Reschedule / Pop-up Blocked Toast */}
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-[70] bg-[#0F172A] text-white text-xs sm:text-sm font-medium px-4 py-2.5 rounded-md shadow-lg flex flex-wrap items-center gap-2 border border-slate-700 max-w-md"
+        >
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span className="break-words">{toastMessage}</span>
+          {toastLink && (
+            <a
+              href={toastLink.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline text-blue-300 hover:text-blue-200 whitespace-nowrap"
+            >
+              {toastLink.label}
+            </a>
+          )}
+          <button
+            type="button"
+            onClick={dismissToast}
+            aria-label="Dismiss notification"
+            className="text-slate-400 hover:text-white ml-1 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
     </div>
