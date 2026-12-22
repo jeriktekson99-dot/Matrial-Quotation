@@ -906,7 +906,16 @@ export async function updateQuotationStatus(
     .eq('id', id)
     .eq('user_id', userId);
 
-  if (error) throw error;
+  if (error) {
+    const code = String((error as { code?: unknown }).code || '');
+    const msg = String(error.message || '').toLowerCase();
+    if (code === '23514' && msg.includes('status')) {
+      throw new Error(
+        'Database update required: run the non-destructive supabase/schema.sql script in your Supabase SQL Editor to allow the "Ongoing" quotation status.'
+      );
+    }
+    throw error;
+  }
 }
 
 export async function updateQuotationCustomerAssignment(

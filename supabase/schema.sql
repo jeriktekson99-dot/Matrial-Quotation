@@ -89,7 +89,7 @@ create table if not exists public.quotations (
   discount numeric(12, 2) not null default 0 check (discount >= 0),
   tax_rate numeric(6, 2) not null default 0 check (tax_rate >= 0),
   notes text not null default '',
-  status text not null default 'Draft' check (status in ('Draft', 'Sent', 'Approved')),
+  status text not null default 'Draft' check (status in ('Draft', 'Sent', 'Ongoing', 'Approved')),
   subtotal numeric(12, 2) not null default 0,
   tax_amount numeric(12, 2) not null default 0,
   grand_total numeric(12, 2) not null default 0,
@@ -111,6 +111,28 @@ alter table public.quotations
 
 alter table public.quotations
   alter column customer_name set default '';
+
+-- Non-destructively expand quotations.status check constraint to allow 'Ongoing'
+do $$
+declare
+  con_rec record;
+begin
+  for con_rec in
+    select c.conname
+    from pg_constraint c
+    join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+    where c.conrelid = 'public.quotations'::regclass
+      and c.contype = 'c'
+      and array_length(c.conkey, 1) = 1
+      and a.attname = 'status'
+  loop
+    execute format('alter table public.quotations drop constraint if exists %I', con_rec.conname);
+  end loop;
+
+  alter table public.quotations
+    add constraint quotations_status_check
+    check (status in ('Draft', 'Sent', 'Ongoing', 'Approved'));
+end $$;
 
 -- 5. Quotation Line Items (owned by user_id and parent quotation_id)
 create table if not exists public.quotation_items (

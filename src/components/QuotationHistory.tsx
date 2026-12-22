@@ -54,6 +54,7 @@ const STATUS_OPTIONS: Array<'All' | QuotationStatus> = [
   'All',
   'Draft',
   'Sent',
+  'Ongoing',
   'Approved',
 ];
 
@@ -61,6 +62,8 @@ function getStatusSelectClasses(status: QuotationStatus): string {
   switch (status) {
     case 'Approved':
       return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+    case 'Ongoing':
+      return 'bg-amber-50 text-amber-700 border-amber-200';
     case 'Sent':
       return 'bg-blue-50 text-blue-700 border-blue-200';
     default:
@@ -337,6 +340,7 @@ export const QuotationHistory: React.FC<QuotationHistoryProps> = ({
                       >
                         <option value="Draft">Draft</option>
                         <option value="Sent">Sent</option>
+                        <option value="Ongoing">Ongoing</option>
                         <option value="Approved">Approved</option>
                       </select>
                     </td>

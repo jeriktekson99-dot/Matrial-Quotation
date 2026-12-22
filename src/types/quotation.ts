@@ -1,6 +1,6 @@
 export type AppView = 'builder' | 'history' | 'customers' | 'catalog' | 'calendar';
 
-export type QuotationStatus = 'Draft' | 'Sent' | 'Approved';
+export type QuotationStatus = 'Draft' | 'Sent' | 'Ongoing' | 'Approved';
 
 export type ProjectStatus = 'in_progress' | 'completed' | 'pending';
 
